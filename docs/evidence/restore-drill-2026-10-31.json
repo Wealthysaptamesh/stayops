@@ -1,0 +1,72 @@
+{
+  "passed": true,
+  "sourceDatabase": "stayops",
+  "targetDatabase": "stayops_restore_drill",
+  "startedAt": "2026-10-31T19:29:37.993Z",
+  "durationSeconds": 2.5,
+  "targetSeconds": 14400,
+  "dumpBytes": 730433,
+  "checks": [
+    {
+      "name": "room_night_claims",
+      "source": "234",
+      "restored": "234",
+      "ok": true
+    },
+    {
+      "name": "journal_totals",
+      "source": "168207360/168207360",
+      "restored": "168207360/168207360",
+      "ok": true
+    },
+    {
+      "name": "outbox_events",
+      "source": "855/34",
+      "restored": "855/34",
+      "ok": true
+    },
+    {
+      "name": "folio_charges",
+      "source": "196/70815200",
+      "restored": "196/70815200",
+      "ok": true
+    },
+    {
+      "name": "payments",
+      "source": "53/45672740",
+      "restored": "53/45672740",
+      "ok": true
+    },
+    {
+      "name": "unbalanced_entries",
+      "source": "0",
+      "restored": "0",
+      "ok": true
+    },
+    {
+      "name": "duplicate_claims",
+      "source": "0",
+      "restored": "0",
+      "ok": true
+    },
+    {
+      "name": "row_security",
+      "source": "85",
+      "restored": "85",
+      "ok": true
+    },
+    {
+      "name": "immutable_triggers",
+      "source": "16",
+      "restored": "16",
+      "ok": true
+    },
+    {
+      "name": "journal_debits_equal_credits",
+      "source": "168207360/168207360",
+      "restored": "168207360/168207360",
+      "ok": true
+    }
+  ],
+  "note": "Local Docker Postgres, restored on the same server. This proves the procedure and reconciliation, not recovery time or data loss on production infrastructure, which need a drill there."
+}

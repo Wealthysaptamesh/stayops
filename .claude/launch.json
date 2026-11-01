@@ -1,0 +1,9 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "api", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:api"], "port": 4000 },
+    { "name": "worker", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:worker"], "port": 4001 },
+    { "name": "manager-web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:web"], "port": 3000 },
+    { "name": "hotel-web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:hotel"], "port": 3001 }
+  ]
+}

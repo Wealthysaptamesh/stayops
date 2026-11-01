@@ -1,0 +1,13 @@
+{
+  "name": "@stayops/seed",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@stayops/db": "*",
+    "@stayops/domain": "*",
+    "@stayops/services": "*",
+    "drizzle-orm": "0.45.4"
+  }
+}

@@ -1,0 +1,18 @@
+@import 'tailwindcss';
+@import '@stayops/ui/tokens.css';
+@source '../../../../packages/ui/src';
+
+body {
+  background: var(--color-canvas);
+}
+
+.serif {
+  font-family: var(--font-serif), Georgia, 'Times New Roman', serif;
+  letter-spacing: -0.01em;
+}
+
+/* A jali-inspired lattice drawn in brass. Decorative only, so it is hidden from assistive technology. */
+.jali {
+  background-image: radial-gradient(circle at 50% 100%, transparent 62%, color-mix(in srgb, var(--color-brass) 42%, transparent) 63%, color-mix(in srgb, var(--color-brass) 42%, transparent) 65%, transparent 66%);
+  background-size: 56px 44px;
+}

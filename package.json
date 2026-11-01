@@ -1,0 +1,39 @@
+{
+  "name": "stayops",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=24.0.0 <25" },
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "infra:up": "docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "db:generate": "npm run generate -w @stayops/db",
+    "db:migrate": "tsx --env-file=.env packages/db/src/migrate-cli.ts",
+    "db:reset": "tsx --env-file=.env packages/db/src/reset-cli.ts",
+    "db:seed": "tsx --env-file=.env packages/seed/src/seed-cli.ts",
+    "db:restore-drill": "tsx --env-file=.env packages/db/src/restore-drill-cli.ts",
+    "dev:api": "npm run dev -w @stayops/api",
+    "dev:worker": "npm run dev -w @stayops/worker",
+    "dev:web": "npm run dev -w @stayops/manager-web",
+    "dev:hotel": "npm run dev -w @stayops/hotel-web",
+    "dev": "concurrently -n api,worker,web,hotel -c green,yellow,cyan,magenta \"npm:dev:api\" \"npm:dev:worker\" \"npm:dev:web\" \"npm:dev:hotel\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc -p tsconfig.check.json --noEmit && npm run typecheck -w @stayops/manager-web && npm run typecheck -w @stayops/hotel-web",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.64.1",
+    "@types/node": "24.19.2",
+    "concurrently": "10.0.6",
+    "eslint": "10.14.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vitest": "5.0.5"
+  }
+}

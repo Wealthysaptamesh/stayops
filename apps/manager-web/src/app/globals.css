@@ -1,0 +1,11 @@
+@import 'tailwindcss';
+@import '@stayops/ui/tokens.css';
+@source '../../../../packages/ui/src';
+
+body {
+  background: var(--color-canvas);
+}
+
+details > summary {
+  cursor: pointer;
+}

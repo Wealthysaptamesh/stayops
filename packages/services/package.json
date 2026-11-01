@@ -1,0 +1,14 @@
+{
+  "name": "@stayops/services",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@stayops/adapters": "*",
+    "@stayops/contracts": "*",
+    "@stayops/db": "*",
+    "@stayops/domain": "*",
+    "drizzle-orm": "0.45.4"
+  }
+}
