@@ -30,6 +30,8 @@ Node 24 is required. `npm run secrets:init` creates `.env` with random values. T
 
 Everything listens on loopback. Keep `next dev` on `-H localhost`: `-H 127.0.0.1` breaks hot reload and stalls the first load of a route when the browser uses `localhost`. `next dev` writes an `AGENTS.md` next to the app, which git ignores.
 
+GitHub Actions runs all of the above on each push and pull request, against throwaway services on the runner: see `docs/CI.md`.
+
 The demo database holds test bookings from the 2 November verification, listed in `docs/verification/2026-11-02-end-to-end.md`. Reseed for a clean demo.
 
 ## Decisions
@@ -38,7 +40,7 @@ See `docs/decisions/`. Notable: sessions are server-side and revocable (ADR 0005
 
 ## Unresolved
 
-- The repository has no remote. Pushing, and committing further work, needs the owner's go-ahead. Before the first push, check that the first commit holds no retired development password: see `docs/SECRETS.md`.
+- The repository is private at `github.com/Wealthysaptamesh/stayops`. Pushing, and committing further work, needs the owner's go-ahead.
 - `DIAMOND_LIVING_DELIVERABLES/` is deliberately ignored by git because it holds client pricing.
 - Tax rules in seed and fixtures are labelled synthetic and must be replaced by accountant-approved rules.
 - `DIAMOND_LIVING_DELIVERABLES/` is a separate earlier proposal with different scope and pricing. It does not govern this build.

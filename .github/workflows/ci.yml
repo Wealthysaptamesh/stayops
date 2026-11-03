@@ -1,0 +1,160 @@
+# Every job runs on a fresh GitHub-hosted runner against the Postgres and Redis it starts itself, with secrets made
+# for that run. No repository secret is used, the token can only read, and nothing here can reach a real database,
+# payment provider or deployment. See docs/CI.md.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  NEXT_TELEMETRY_DISABLED: "1"
+  npm_config_fund: "false"
+  npm_config_update_notifier: "false"
+
+jobs:
+  static:
+    name: TypeScript, ESLint and audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: TypeScript
+        run: npm run typecheck
+      - name: ESLint
+        run: npm run lint
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  unit:
+    name: Unit and integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Create secrets for this run only
+        run: |
+          npm run secrets:init
+          node scripts/ci/check-env.mjs
+      - name: Start Postgres and Redis on this runner
+        run: npm run infra:up
+      - name: Unit and integration tests
+        # Creates, migrates and seeds its own stayops_test database.
+        run: npm test
+
+  build:
+    name: Production builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      STAYOPS_HTTPS: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Build the staff app
+        run: npm run build -w @stayops/manager-web
+      - name: Build the hotel website
+        run: npm run build -w @stayops/hotel-web
+      - name: No demo account in the browser files
+        run: |
+          if grep -rlq "demo:manager" apps/manager-web/.next/static apps/hotel-web/.next/static; then
+            echo "::error::A demo account reached a production browser file"
+            exit 1
+          fi
+
+  e2e:
+    name: Browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Create secrets for this run only
+        run: |
+          npm run secrets:init
+          node scripts/ci/check-env.mjs
+      - name: Start Postgres and Redis on this runner
+        run: npm run infra:up
+      - name: Migrate and seed the disposable database
+        run: |
+          npm run db:reset
+          npm run db:seed
+      - name: Start the API, worker and both web apps
+        env:
+          # One runner makes every request, so the per-client limits are raised for this job only.
+          RATE_LIMIT_SCALE: "100"
+        run: bash scripts/ci/start-apps.sh
+      - name: Playwright, desktop and phone
+        # A test that passes only on its retry is reported as flaky, not hidden.
+        run: npx playwright test --retries=1
+      - name: Show the app log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/stayops-apps.log"
+      - name: Keep traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  secrets:
+    name: Secret scan of every commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks 8.30.1, checked against its published checksum
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan
+        run: |
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="--all" --exit-code 1 .
