@@ -1,5 +1,5 @@
 import type { ChannelAdapter } from '@stayops/adapters';
-import type { Database } from '@stayops/db';
+import { safeErrorMessage, type Database } from '@stayops/db';
 import type { Clock } from '@stayops/domain';
 import {
   deliverInAppNotifications,
@@ -10,10 +10,14 @@ import {
   makeCtx,
   processOutbox,
   processReceivedChannelEvents,
+  pruneAuthSessions,
   requeueDueFailures,
   sweepAllExpiredHolds,
   tenantsWithWork,
 } from '@stayops/services';
+
+const HOUR_MS = 3_600_000;
+const lastSessionPrune = new Map<string, number>();
 
 export interface CycleDeps {
   db: Database;
@@ -44,8 +48,13 @@ export async function runCycle(deps: CycleDeps): Promise<CycleSummary> {
     let properties: Array<{ id: string }>;
     try {
       properties = await listTenantProperties(ctx);
+      const now = deps.clock.now().getTime();
+      if (now - (lastSessionPrune.get(tenantId) ?? 0) >= HOUR_MS) {
+        lastSessionPrune.set(tenantId, now);
+        await pruneAuthSessions(ctx);
+      }
     } catch (err) {
-      summary.errors.push(`tenant ${tenantId}: ${(err as Error).message}`);
+      summary.errors.push(`tenant ${tenantId}: ${safeErrorMessage(err)}`);
       continue;
     }
     for (const property of properties) {
@@ -55,7 +64,7 @@ export async function runCycle(deps: CycleDeps): Promise<CycleSummary> {
         try {
           return (await fn()) ?? 0;
         } catch (err) {
-          summary.errors.push(`property ${property.id}: ${(err as Error).message}`);
+          summary.errors.push(`property ${property.id}: ${safeErrorMessage(err)}`);
           return 0;
         }
       };

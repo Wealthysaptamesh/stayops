@@ -1,19 +1,13 @@
 import { SimulatedChannelAdapter, type ChannelAdapter } from '@stayops/adapters';
-import { connect } from '@stayops/db';
+import { connect, safeErrorLog } from '@stayops/db';
 import { FixedClock, systemClock } from '@stayops/domain';
+import { assertUsableConnectionUrl, redisConnectionFrom } from '@stayops/services';
 import { Queue, Worker } from 'bullmq';
 import { runCycle } from './cycle';
 
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-}
-
-const { db } = await connect(required('DATABASE_URL'), 5);
+const { db } = await connect(assertUsableConnectionUrl('DATABASE_URL', process.env.DATABASE_URL), 5);
 const clock = process.env.STAYOPS_FIXED_NOW ? new FixedClock(new Date(process.env.STAYOPS_FIXED_NOW)) : systemClock;
-const redis = new URL(required('REDIS_URL'));
-const connection = { host: redis.hostname, port: Number(redis.port || 6379), maxRetriesPerRequest: null };
+const connection = { ...redisConnectionFrom(assertUsableConnectionUrl('REDIS_URL', process.env.REDIS_URL)), maxRetriesPerRequest: null };
 
 const simulator = new SimulatedChannelAdapter();
 /** Only the simulator exists. A connection for any real provider fails visibly rather than silently publishing nowhere. */
@@ -35,5 +29,5 @@ const worker = new Worker(
   },
   { connection, concurrency: 1 },
 );
-worker.on('failed', (_job, err) => console.error('Worker cycle failed', err));
+worker.on('failed', (_job, err) => console.error(`Worker cycle failed: ${safeErrorLog(err)}`));
 console.log('StayOps worker running. Channel provider: simulator only.');

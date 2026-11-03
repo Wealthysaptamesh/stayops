@@ -4,10 +4,24 @@ dist/
 coverage/
 *.tsbuildinfo
 .env
-.env.local
+.env.*
+!.env.example
 playwright-report/
 test-results/
 .DS_Store
+# Database dumps and backups stay out of git. See docs/SECRETS.md.
+*.dump
+*.pgdump
+*.backup
+*.bak
+# Keys and certificates.
+*.pem
+*.key
+*.p12
+*.pfx
+# next dev writes one beside the app. The root copy is a local agent note.
+/AGENTS.md
+/apps/*/AGENTS.md
 playwright-shots/
 next-env.d.ts
 

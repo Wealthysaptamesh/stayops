@@ -68,7 +68,7 @@ export function makeSister(h: TestHotel, opts: HotelOptions = {}): Promise<TestH
   return buildProperty(h.ctx, h.clock, opts);
 }
 
-async function buildProperty(ctx: Ctx, clock: FixedClock, opts: HotelOptions): Promise<TestHotel> {
+export async function buildProperty(ctx: Ctx, clock: FixedClock, opts: HotelOptions): Promise<TestHotel> {
   const { db, tenantId } = ctx;
   const businessDate = opts.businessDate ?? BUSINESS_DATE;
   const propertyId = await createProperty(ctx, { name: 'Test Hotel', legalName: 'Test Hotel Pvt Ltd', businessDate });

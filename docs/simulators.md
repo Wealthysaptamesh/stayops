@@ -30,6 +30,8 @@ The worker refuses any connection whose provider is not `simulator`, which marks
 
 `SimulatedPaymentGateway` in `packages/adapters/src/payment.ts`. It moves no money and collects no card details.
 
+The simulator routes, payment and channel, are registered only with `PAYMENT_PROVIDER=simulator`. That setting refuses production and any non-loopback address, so where it is off these routes are not found, and booking reports that online payment is unavailable.
+
 - Signed webhook: `POST /v1/webhooks/payments/simulator` with `X-Signature` over the raw body.
 - Hotel site shortcut: `POST /v1/public/simulator/pay`, used by the stand-in payment page. Refused when `NODE_ENV=production`.
 

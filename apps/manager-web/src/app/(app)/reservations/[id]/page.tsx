@@ -55,6 +55,9 @@ function Detail({ id }: { id: string }) {
   const currency = r.currency;
   const f = folio.data;
   const canMove = can('reservation.move') && ['confirmed', 'held', 'checked_in'].includes(r.status);
+  // The bill counts posted charges only. Nights still to post are owed as well, so they decide whether this is paid up.
+  const stillToPayMinor = (f?.balanceMinor ?? 0) + r.items.flatMap((i) => i.schedule).filter((s) => s.status === 'scheduled').reduce((sum, s) => sum + s.grossMinor, 0);
+  const stayEnded = r.status === 'cancelled' || r.status === 'no_show';
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
@@ -75,7 +78,7 @@ function Detail({ id }: { id: string }) {
           <Badge tone={STATUS_TONE[r.status as keyof typeof STATUS_TONE] ?? 'neutral'}>{STATUS_LABEL[r.status]}</Badge>
           <Badge>{SOURCE_LABEL[r.source]}</Badge>
           <Badge>Paid by {PAYER_LABEL[r.payerType]}{r.companyName ? `: ${r.companyName}` : ''}</Badge>
-          {f && (f.balanceMinor > 0 ? <Badge tone="warning">{money(f.balanceMinor, currency)} due</Badge> : f.chargesMinor > 0 || f.paymentsMinor > 0 ? <Badge tone="success">Paid up</Badge> : <Badge>Nothing charged yet</Badge>)}
+          {f && (f.balanceMinor > 0 ? <Badge tone="warning">{money(f.balanceMinor, currency)} due</Badge> : stayEnded && f.balanceMinor < 0 ? <Badge tone="warning">{money(-f.balanceMinor, currency)} credit to settle</Badge> : f.chargesMinor === 0 && f.paymentsMinor === 0 ? <Badge>Nothing charged yet</Badge> : stillToPayMinor > 0 ? <Badge tone="warning">{money(stillToPayMinor, currency)} still to pay</Badge> : <Badge tone="success">Paid up</Badge>)}
         </div>
       </PageHeader>
 
@@ -374,7 +377,7 @@ function PaymentDrawer({ folio, onClose }: { folio: FolioView; onClose: () => vo
     onError: (e) => { if (e instanceof ApiError && e.status !== 0) keyRef.current = newKey(); },
   });
   return (
-    <Drawer open onOpenChange={(o) => !o && onClose()} title="Collect payment" description={`Balance due ${money(folio.balanceMinor, folio.currency)}`} width="max-w-md" footer={<FooterButtons onClose={onClose} formId="payment" label="Record payment" loading={mutation.isPending} disabled={!minor} />}>
+    <Drawer open onOpenChange={(o) => !o && onClose()} title="Collect payment" description={folio.balanceMinor < 0 ? `Credit ${money(-folio.balanceMinor, folio.currency)}` : `Balance due ${money(folio.balanceMinor, folio.currency)}`} width="max-w-md" footer={<FooterButtons onClose={onClose} formId="payment" label="Record payment" loading={mutation.isPending} disabled={!minor} />}>
       <form id="payment" className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
         {mutation.isError && <Notice tone="error" title="Payment not recorded" action={mutation.error instanceof ApiError && mutation.error.code === 'shift_required' ? <Link className="text-sm font-medium underline" href="/finance/cash-desk">Open shift</Link> : undefined}>{errorMessage(mutation.error)}</Notice>}
         <Field label="Amount (₹)" required error={amount && minor === null ? 'Enter an amount like 2500 or 2500.50' : undefined}>{(p) => <Input {...p} inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />}</Field>

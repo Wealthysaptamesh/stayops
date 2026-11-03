@@ -8,7 +8,7 @@ import { use, useEffect, useState } from 'react';
 import { publicApi } from '@/lib/client';
 
 interface Status {
-  state: 'awaiting_payment' | 'confirmed' | 'failed' | 'paid_unallocated';
+  state: 'awaiting_payment' | 'confirmed' | 'cancelled' | 'failed' | 'paid_unallocated';
   reservationCode: string | null;
   amountMinor: number;
   currency: string;

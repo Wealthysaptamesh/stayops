@@ -28,9 +28,11 @@ export async function currentHost(): Promise<string> {
 
 export async function publicGet<T>(path: string): Promise<{ status: number; data: T | null; error: string | null }> {
   const host = await currentHost();
+  // A page render counts against the visitor who asked for it, not against this server.
+  const forwardedFor = (await headers()).get('x-forwarded-for');
   try {
     // Hotel data is per-host and availability changes constantly, so nothing here is cached.
-    const res = await fetch(`${API_URL}/v1/public${path}`, { headers: { 'X-Site-Host': host }, cache: 'no-store' });
+    const res = await fetch(`${API_URL}/v1/public${path}`, { headers: { 'X-Site-Host': host, ...(forwardedFor ? { 'X-Forwarded-For': forwardedFor } : {}) }, cache: 'no-store' });
     const body = await res.json().catch(() => null);
     if (!res.ok) return { status: res.status, data: null, error: body?.error?.message ?? 'Something went wrong' };
     return { status: res.status, data: body as T, error: null };

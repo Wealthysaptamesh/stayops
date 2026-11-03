@@ -7,7 +7,7 @@ import { getSite, publicGet } from '@/lib/server';
 export const metadata: Metadata = { title: 'Booking status' };
 
 interface Status {
-  state: 'awaiting_payment' | 'confirmed' | 'failed' | 'paid_unallocated';
+  state: 'awaiting_payment' | 'confirmed' | 'cancelled' | 'failed' | 'paid_unallocated';
   reservationCode: string | null;
   amountMinor: number;
   currency: string;
@@ -37,6 +37,14 @@ export default async function ConfirmationPage({ params }: { params: Promise<{ i
             <p className="tabular mt-3 text-sm">{formatMoney(status.amountMinor, status.currency)} paid</p>
             <p className="mt-4 rounded-[var(--radius-control)] bg-brass-tint p-3 text-xs text-brass-ink">Demonstration only. This is a synthetic hotel, so no stay will be provided.</p>
             <TrackBooking reference={status.reservationCode as string} />
+          </>
+        )}
+        {status?.state === 'cancelled' && (
+          <>
+            <h1 className="serif text-3xl">This booking was cancelled</h1>
+            <p className="mt-3 text-sm text-muted">Booking reference</p>
+            <p className="tabular text-2xl font-semibold tracking-wide">{status.reservationCode}</p>
+            <p className="mt-3 text-sm"><strong>You are not booked for this stay.</strong> Please contact the hotel{contact} about your payment of <span className="tabular">{formatMoney(status.amountMinor, status.currency)}</span>.</p>
           </>
         )}
         {status?.state === 'awaiting_payment' && (

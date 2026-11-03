@@ -1,6 +1,6 @@
 # Verification
 
-What was run, what it showed, and what it cannot show. Local Docker only, on synthetic data, 31 October to 1 November 2026. Nothing here is evidence from a real hotel, a live channel or a live gateway.
+What was run, what it showed, and what it cannot show. Local Docker only, on synthetic data, 31 October to 2 November 2026. Nothing here is evidence from a real hotel, a live channel or a live gateway. The end-to-end check of the running apps is in `docs/verification/2026-11-02-end-to-end.md`, and the security hardening in `docs/security/2026-11-02-release-readiness.md`.
 
 ## Commands
 
@@ -25,10 +25,10 @@ Reseed before a full browser run. Those tests change data and close a day, so a 
 |---|---|
 | Type check | Clean |
 | ESLint | Clean |
-| Unit and integration tests | 476 passed, 32 files, real PostgreSQL |
-| Browser tests, desktop and phone, including axe on every primary screen | 98 passed in one clean run on freshly seeded data (3.3 min) |
-| Production builds | Manager app and hotel site both build |
-| Restore drill | Passed in 2.5 s on local data: 234 claims, 855 outbox events and all journal totals reconcile. `docs/evidence/` |
+| Unit and integration tests | 664 passed, 42 files, real PostgreSQL, from a fresh clone, 2 November |
+| Browser tests, desktop and phone, including axe on every primary screen | 117 passed in one clean run on freshly seeded data, from a fresh clone, 2 November |
+| Production builds | Manager app and hotel site both build, with no secret or demo account in their browser files, 2 November |
+| Restore drill | Passed in 3.1 s on local data: 241 claims, 921 outbox events and all journal totals reconcile, 2 November. `docs/evidence/` |
 
 ## Independent review
 

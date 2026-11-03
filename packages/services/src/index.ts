@@ -31,3 +31,5 @@ export * from './pricing/rules';
 export * from './website/offers';
 export * from './website/booking';
 export * from './website/sites';
+export * from './secrets';
+export * from './sessions';

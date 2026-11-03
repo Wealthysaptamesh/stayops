@@ -3,7 +3,7 @@ import { eachNight } from '@stayops/domain';
 import { and, eq } from 'drizzle-orm';
 import { closeFence } from '../close-fence';
 import type { Ctx } from '../context';
-import { conflict, notFound } from '../errors';
+import { conflict, invalid, notFound } from '../errors';
 import { audit, emit } from '../support';
 import { clearRoom, lockInventory, refreshInventoryDays, releaseClaims } from './allocator';
 
@@ -17,6 +17,7 @@ export interface MaintenanceInput {
 
 /** Out-of-order uses the same claims as sales. It blocks availability and creates no revenue. */
 export async function createMaintenanceBlock(ctx: Ctx, input: MaintenanceInput): Promise<{ id: string }> {
+  if (input.to <= input.from) throw invalid('invalid_dates', 'The end date must be after the start date');
   return withTenant(ctx.db, ctx.tenantId, async (tx) => {
     // Clearing the room can move reservations, so this takes the fence like anything else that does.
     await closeFence(tx, ctx, input.propertyId);

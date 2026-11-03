@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { isLocalDate } from '@stayops/contracts';
 import { formatMoney } from '@stayops/domain';
 import Link from 'next/link';
 import { SearchForm } from '@/components/search-form';
@@ -20,13 +21,21 @@ interface Offer {
   totalMinor: number;
 }
 
+/** A shared or hand-edited link can say anything. What the form can offer is what gets searched. */
+const guestCount = (value: string | undefined, min: number, max: number, fallback: number) => {
+  const n = Number(value ?? fallback);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+};
+
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const params = await searchParams;
   const { data: site } = await getSite();
   if (!site) return null;
-  const { checkIn, checkOut } = params;
-  const adults = Number(params.adults ?? 2);
-  const children = Number(params.children ?? 0);
+  const checkIn = params.checkIn && isLocalDate(params.checkIn) ? params.checkIn : undefined;
+  const checkOut = params.checkOut && isLocalDate(params.checkOut) ? params.checkOut : undefined;
+  const badDates = Boolean(params.checkIn || params.checkOut) && !(checkIn && checkOut);
+  const adults = guestCount(params.adults, 1, 6, 2);
+  const children = guestCount(params.children, 0, 4, 0);
   const result = checkIn && checkOut ? await publicGet<{ offers: Offer[]; currency: string }>(`/search?checkIn=${checkIn}&checkOut=${checkOut}&adults=${adults}&children=${children}`) : null;
   const offers = result?.data?.offers ?? [];
   const currency = result?.data?.currency ?? site.hotel.currency;
@@ -37,6 +46,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
         <SearchForm today={site.businessDate} checkIn={checkIn} checkOut={checkOut} adults={adults} childCount={children} />
       </div>
       <h1 className="serif mt-8 text-3xl">Available rooms</h1>
+      {badDates && <p role="alert" className="mt-3 rounded-[var(--radius-control)] border border-danger/40 bg-danger-tint px-3 py-2 text-sm text-danger">Those dates are not valid. Please choose your dates again.</p>}
       {result?.error && <p role="alert" className="mt-3 rounded-[var(--radius-control)] border border-danger/40 bg-danger-tint px-3 py-2 text-sm text-danger">{result.error}</p>}
       {result && !result.error && offers.length === 0 && (
         <div className="mt-4 rounded-[var(--radius-card)] border border-line bg-surface p-6">

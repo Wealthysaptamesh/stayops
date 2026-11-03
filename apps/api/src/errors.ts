@@ -1,4 +1,5 @@
 import { Catch, HttpException, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
+import { safeErrorLog } from '@stayops/db';
 import { DomainError } from '@stayops/services';
 import type { Response } from 'express';
 import { ZodError } from 'zod';
@@ -7,7 +8,10 @@ interface ErrorBody {
   error: { code: string; message: string; details?: unknown; fields?: Array<{ path: string; message: string }> };
 }
 
-/** Maps outcomes to the API contract. Unexpected errors are logged in full and returned without internals. */
+/** The JSON parser's own message quotes its input. */
+const isBodyParseError = (exception: HttpException) => exception.cause instanceof SyntaxError || /JSON/.test(exception.message);
+
+/** Maps outcomes to the API contract. Unexpected errors are logged without bound values and returned without internals. */
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
@@ -29,10 +33,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const code = status === 401 ? 'unauthenticated' : status === 403 ? 'forbidden' : status === 404 ? 'not_found' : status === 429 ? 'throttled' : 'http_error';
-      res.status(status).json({ error: { code, message: exception.message } } satisfies ErrorBody);
+      const message = status === 400 && isBodyParseError(exception) ? 'The request body is not valid JSON' : exception.message;
+      res.status(status).json({ error: { code, message } } satisfies ErrorBody);
       return;
     }
-    console.error('Unhandled API error', exception);
+    console.error(`Unhandled API error: ${safeErrorLog(exception)}`);
     res.status(500).json({ error: { code: 'internal_error', message: 'Something went wrong. Your change was not saved. Please try again.' } } satisfies ErrorBody);
   }
 }

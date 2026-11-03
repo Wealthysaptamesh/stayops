@@ -1,13 +1,15 @@
 # Local development dependencies only. Not a production topology.
+# Credentials come from the untracked .env, which docker compose reads. Create it with: npm run secrets:init
 services:
   postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: stayops_owner
-      POSTGRES_PASSWORD: REPLACE_ME
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run secrets:init to create .env}
       POSTGRES_DB: stayops
     ports:
-      - "54329:5432"
+      # Loopback only.
+      - "127.0.0.1:54329:5432"
     volumes:
       - stayops_pg:/var/lib/postgresql/data
     healthcheck:
@@ -17,9 +19,13 @@ services:
       retries: 20
   redis:
     image: redis:7.4-alpine
-    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?Run npm run secrets:init to create .env}"]
+    environment:
+      # redis-cli reads this, so the health check does not put the password on a command line.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Run npm run secrets:init to create .env}
     ports:
-      - "63790:6379"
+      # Loopback only.
+      - "127.0.0.1:63790:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s

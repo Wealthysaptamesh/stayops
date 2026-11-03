@@ -24,7 +24,8 @@ describe('synthetic demo seed', () => {
     seed = await seedDemo({ db, admin: testAdmin(), clock, now });
     ctx = makeCtx({ db, clock }, seed.hotel.tenantId, 'user:verify');
     otherCtx = makeCtx({ db, clock }, seed.secondTenant.tenantId, 'user:verify');
-  }, 120_000);
+    // Runs two weeks of real operations, beside every other test file. It took 50 to 90 seconds alone on one laptop.
+  }, 300_000);
 
   afterAll(closeTestDb);
 

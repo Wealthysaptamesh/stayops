@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { schema, withTenant, type Database } from '@stayops/db';
 import type { Clock, Role } from '@stayops/domain';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { notFound } from './errors';
 import { rowsOf } from './support';
@@ -185,14 +185,18 @@ export async function listExpenses(ctx: Ctx, propertyId: string) {
 }
 
 export async function listAudit(ctx: Ctx, input: { propertyId: string; entityType?: string; entityId?: string; limit?: number }) {
-  return withTenant(ctx.db, ctx.tenantId, (tx) =>
-    tx
+  return withTenant(ctx.db, ctx.tenantId, async (tx) => {
+    const entity = and(input.entityType ? eq(schema.auditLog.entityType, input.entityType) : undefined, input.entityId ? eq(schema.auditLog.entityId, input.entityId) : undefined);
+    // Changes of dates and room are recorded against the item, and they are part of the reservation's history.
+    const items = input.entityType === 'reservation' && input.entityId ? await tx.select({ id: schema.reservationItems.id }).from(schema.reservationItems).where(eq(schema.reservationItems.reservationId, input.entityId)) : [];
+    const scope = items.length ? or(entity, and(eq(schema.auditLog.entityType, 'reservation_item'), inArray(schema.auditLog.entityId, items.map((i) => i.id)))) : entity;
+    return tx
       .select()
       .from(schema.auditLog)
-      .where(and(eq(schema.auditLog.propertyId, input.propertyId), input.entityType ? eq(schema.auditLog.entityType, input.entityType) : undefined, input.entityId ? eq(schema.auditLog.entityId, input.entityId) : undefined))
+      .where(and(eq(schema.auditLog.propertyId, input.propertyId), scope))
       .orderBy(sql`${schema.auditLog.at} DESC`)
-      .limit(input.limit ?? 50),
-  );
+      .limit(input.limit ?? 50);
+  });
 }
 
 export async function listNotifications(ctx: Ctx, input: { propertyId: string; limit?: number }) {

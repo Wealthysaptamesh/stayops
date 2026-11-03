@@ -236,9 +236,12 @@ export const inventoryHolds = pgTable(
     toDate: localDate('to_date').notNull(),
     status: text('status').$type<'active' | 'consumed' | 'expired' | 'released'>().notNull().default('active'),
     expiresAt: instant('expires_at').notNull(),
+    /** Keyed hash of the address of an anonymous website visitor. Null for a hold made at the desk. Never the address itself. */
+    clientKey: text('client_key'),
     createdAt: createdAt(),
   },
   (t) => [
+    index('holds_anonymous_idx').on(t.tenantId, t.propertyId, t.status, t.expiresAt),
     unique('holds_tenant_id_uq').on(t.tenantId, t.id),
     tenantFk('holds_product_fk', t.tenantId, t.productId, sellableProducts.tenantId, sellableProducts.id),
     tenantFk('holds_property_fk', t.tenantId, t.propertyId, properties.tenantId, properties.id),

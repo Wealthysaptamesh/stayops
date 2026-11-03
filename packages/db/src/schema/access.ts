@@ -1,4 +1,4 @@
-import { boolean, integer, text, time, unique, uuid, pgTable, primaryKey } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, text, time, unique, uuid, pgTable, primaryKey } from 'drizzle-orm/pg-core';
 import { createdAt, instant, localDate, oneOf, pk, propertyRef, tenantFk, tenantRef } from './helpers';
 import type { Role } from '@stayops/domain';
 
@@ -37,6 +37,34 @@ export const memberships = pgTable(
     unique('memberships_tenant_id_uq').on(t.tenantId, t.id),
     unique('memberships_tenant_user_uq').on(t.tenantId, t.userId),
     oneOf('memberships_status_ck', t.status, ['active', 'disabled']),
+  ],
+);
+
+/** A signed-in session. The cookie holds a random token and only its keyed hash is stored, so a database read cannot forge one. */
+export const authSessions = pgTable(
+  'auth_sessions',
+  {
+    id: pk(),
+    tenantId: tenantRef().references(() => tenants.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => userIdentities.id),
+    membershipId: uuid('membership_id').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    provider: text('provider').$type<'simulated' | 'oidc'>().notNull(),
+    mfa: boolean('mfa').notNull().default(false),
+    createdAt: createdAt(),
+    lastSeenAt: instant('last_seen_at').notNull(),
+    idleExpiresAt: instant('idle_expires_at').notNull(),
+    expiresAt: instant('expires_at').notNull(),
+    revokedAt: instant('revoked_at'),
+    revokedReason: text('revoked_reason'),
+  },
+  (t) => [
+    unique('auth_sessions_tenant_id_uq').on(t.tenantId, t.id),
+    tenantFk('auth_sessions_membership_fk', t.tenantId, t.membershipId, memberships.tenantId, memberships.id),
+    oneOf('auth_sessions_provider_ck', t.provider, ['simulated', 'oidc']),
+    index('auth_sessions_user_idx').on(t.tenantId, t.userId),
   ],
 );
 

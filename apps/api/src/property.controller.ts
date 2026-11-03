@@ -2,10 +2,10 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, Header,
 import * as c from '@stayops/contracts';
 import { can, formatMoney, type Role } from '@stayops/domain';
 import * as s from '@stayops/services';
-import { CONFIG, DateParam, IdPipe, Perm, type ApiConfig, type AuthedRequest } from './access';
+import { CONFIG, IdPipe, Perm, type ApiConfig, type AuthedRequest } from './access';
 
 const requireDate = (value: unknown, name: string): string => {
-  if (typeof value !== 'string' || !DateParam.test(value)) throw new BadRequestException(`${name} must be a date in YYYY-MM-DD format`);
+  if (typeof value !== 'string' || !c.isLocalDate(value)) throw new BadRequestException(`${name} must be a date in YYYY-MM-DD format`);
   return value;
 };
 

@@ -132,9 +132,10 @@ function UserBlock() {
   const { property, session } = useSession();
   const client = useQueryClient();
   async function signOut() {
-    await api('/auth/sign-out', { method: 'POST' }).catch(() => undefined);
+    const out = await api<{ logoutUrl?: string | null }>('/auth/sign-out', { method: 'POST' }).catch(() => null);
     client.clear();
-    window.location.assign('/sign-in');
+    // With a real provider its own session ends too, or the next sign-in would pass straight through.
+    window.location.assign(out?.logoutUrl ?? '/sign-in');
   }
   return (
     <div className="border-t border-line p-3">

@@ -117,6 +117,7 @@ export async function createQuoteTx(
   ctx: Ctx,
   input: { propertyId: string; productId: string; ratePlanId: string; checkIn: string; checkOut: string; adults: number; children: number },
 ): Promise<QuoteResult> {
+  if (input.checkOut <= input.checkIn) throw invalid('invalid_dates', 'Check-out must be after check-in');
   const property = await loadProperty(tx, ctx, input.propertyId);
   const [state] = await tx.select({ businessDate: schema.propertyCloseState.businessDate }).from(schema.propertyCloseState).where(eq(schema.propertyCloseState.propertyId, input.propertyId));
   if (state && input.checkIn < state.businessDate) throw invalid('invalid_dates', 'Check-in cannot be before the open business date');

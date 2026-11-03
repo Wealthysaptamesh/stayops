@@ -16,9 +16,17 @@ export async function ensureRuntimeRole(adminUrl: string, password: string): Pro
     if (!rowCount) {
       await client.query(`CREATE ROLE stayops_app LOGIN PASSWORD '${literal}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     } else {
-      await client.query(`ALTER ROLE stayops_app LOGIN PASSWORD '${literal}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+      // Only the attributes a plain owner may touch. Naming SUPERUSER or BYPASSRLS here would need those powers itself.
+      await client.query(`ALTER ROLE stayops_app LOGIN PASSWORD '${literal}'`);
+      const { rows } = await client.query<{ unsafe: boolean }>(`SELECT rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole AS unsafe FROM pg_roles WHERE rolname = 'stayops_app'`);
+      if (rows[0]?.unsafe) throw new Error('The stayops_app role has powers it must not have. A database administrator has to remove them.');
     }
     await client.query(`GRANT USAGE ON SCHEMA public TO stayops_app`);
+    // Owns the narrow system lookups. It cannot log in, and a migration hands functions to it.
+    const { rowCount: lookup } = await client.query(`SELECT 1 FROM pg_roles WHERE rolname = 'stayops_lookup'`);
+    if (!lookup) await client.query(`CREATE ROLE stayops_lookup NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+    // Enough to hand it the functions. Without INHERIT FALSE its read policy would apply to the owner too.
+    await client.query(`GRANT stayops_lookup TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`);
   } finally {
     await client.end();
   }

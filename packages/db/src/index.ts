@@ -4,6 +4,7 @@ import pg from 'pg';
 import * as schema from './schema/index';
 
 export * from './schema/index';
+export * from './safe-error';
 export { schema };
 
 // bigint columns are JS-safe integers in this application (paise and sequence ids).
@@ -34,6 +35,12 @@ export async function connect(url: string, max = 10): Promise<DbHandle> {
   if (!role || role.rolsuper || role.rolbypassrls) {
     await pool.end();
     throw new Error(`Runtime database role ${role?.rolname ?? 'unknown'} can bypass row security; refusing to start`);
+  }
+  // An owner can switch row security off on its own tables, so it is not a runtime role even without those attributes.
+  const { rows: owned } = await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user`);
+  if ((owned[0]?.n ?? 0) > 0) {
+    await pool.end();
+    throw new Error(`Runtime database role ${role.rolname} owns tables; refusing to start`);
   }
   return { db: drizzle(pool, { schema }), pool, close: () => pool.end() };
 }

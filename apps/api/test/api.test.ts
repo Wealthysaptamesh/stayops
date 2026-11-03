@@ -1,11 +1,10 @@
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SimulatedPaymentGateway } from '@stayops/adapters';
 import { createApp } from '../src/app';
-import { signSession } from '../src/session';
 import { closeTestDb, makeHotel, testAdmin, testDb, type TestHotel } from '../../../test-support/fixtures';
 import { addSiteDomain, createSite, publishSite } from '../../../packages/services/src/website/sites';
 import { createConnection, addChannelMapping, activateConnection } from '../../../packages/services/src/distribution';
@@ -44,7 +43,7 @@ const reservationBody = (h: TestHotel, checkIn = '2026-11-02', checkOut = '2026-
 beforeAll(async () => {
   const { db } = await testDb();
   const clock = (await makeHotel()).clock;
-  app = await createApp({ db, clock, sessionSecret: 'test-session-secret', identityProvider: 'simulated', simulatorPaymentSecret: 'test-simulator-secret', allowedOrigins: ['http://localhost:3000'] });
+  app = await createApp({ db, clock, sessionSecret: 'test-session-secret', identityProvider: 'simulated', simulatorPaymentSecret: 'test-simulator-secret', allowedOrigins: ['http://localhost:3000'], rateLimitScale: 1000 });
   await app.init();
   server = app.getHttpServer();
 });
@@ -63,15 +62,39 @@ describe('sessions', () => {
   it('rejects a forged cookie', async () => {
     const h = await makeHotel();
     const m = await addUser(h, 'manager');
-    const forged = signSession({ userId: m.userId, tenantId: h.tenantId, membershipId: m.membershipId, exp: Date.now() + 60_000 }, 'wrong-secret');
-    await request(server).get(`/v1/properties/${h.propertyId}/today`).set('Cookie', `stayops_session=${forged}`).expect(401);
+    await request(server).get(`/v1/properties/${h.propertyId}/today`).set('Cookie', 'stayops_session=forged-token').expect(401);
+    expect(m.membershipId).toBeTruthy();
+  });
+
+  it('rejects a session in the old signed format, even when signed with the real secret', async () => {
+    const h = await makeHotel();
+    const m = await addUser(h, 'manager');
+    const body = Buffer.from(JSON.stringify({ userId: m.userId, tenantId: h.tenantId, membershipId: m.membershipId, exp: Date.now() + 60_000 })).toString('base64url');
+    const signed = createHmac('sha256', 'test-session-secret').update(body).digest('base64url');
+    await request(server).get(`/v1/properties/${h.propertyId}/today`).set('Cookie', `stayops_session=${body}.${signed}`).expect(401);
   });
 
   it('rejects an expired session', async () => {
     const h = await makeHotel();
     const m = await addUser(h, 'manager');
-    const expired = signSession({ userId: m.userId, tenantId: h.tenantId, membershipId: m.membershipId, exp: Date.now() - 1 }, 'test-session-secret');
-    await request(server).get(`/v1/properties/${h.propertyId}/today`).set('Cookie', `stayops_session=${expired}`).expect(401);
+    await m.agent.get(`/v1/properties/${h.propertyId}/today`).expect(200);
+    await testAdmin().query(`UPDATE auth_sessions SET expires_at = '2000-01-01' WHERE membership_id = $1`, [m.membershipId]);
+    await m.agent.get(`/v1/properties/${h.propertyId}/today`).expect(401);
+  });
+
+  it('rejects a session left idle too long', async () => {
+    const h = await makeHotel();
+    const m = await addUser(h, 'manager');
+    await testAdmin().query(`UPDATE auth_sessions SET idle_expires_at = '2000-01-01' WHERE membership_id = $1`, [m.membershipId]);
+    await m.agent.get(`/v1/properties/${h.propertyId}/today`).expect(401);
+  });
+
+  it('sign-out ends the session on the server, not only in the browser', async () => {
+    const h = await makeHotel();
+    const m = await addUser(h, 'manager');
+    await m.agent.post('/v1/auth/sign-out').expect(200);
+    const { rows } = await testAdmin().query<{ revoked_at: Date | null }>(`SELECT revoked_at FROM auth_sessions WHERE membership_id = $1`, [m.membershipId]);
+    expect(rows.every((r) => r.revoked_at !== null)).toBe(true);
   });
 
   it('a disabled membership loses access immediately, even with a valid cookie', async () => {

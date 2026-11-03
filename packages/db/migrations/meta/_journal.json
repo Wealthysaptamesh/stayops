@@ -36,6 +36,20 @@
       "when": 1793473613308,
       "tag": "0004_review_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793606596581,
+      "tag": "0005_auth_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793606685895,
+      "tag": "0006_auth_security",
+      "breakpoints": true
     }
   ]
 }

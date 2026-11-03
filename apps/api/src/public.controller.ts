@@ -1,58 +1,71 @@
 import { randomUUID } from 'node:crypto';
-import { Body, Controller, ForbiddenException, Get, Inject, NotFoundException, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
-import { SimulatedPaymentGateway, type PaymentEvent } from '@stayops/adapters';
+import { Body, Controller, Get, Inject, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { SimulatedPaymentGateway, type PaymentEvent, type PaymentGatewayAdapter } from '@stayops/adapters';
 import * as c from '@stayops/contracts';
 import { schema, withTenant } from '@stayops/db';
 import * as s from '@stayops/services';
 import { and, asc, eq } from 'drizzle-orm';
-import type { Request } from 'express';
-import { CONFIG, IdPipe, Public, type ApiConfig, type AuthedRequest } from './access';
+import type { Response } from 'express';
+import { CONFIG, DEFAULT_HOLD_LIMITS, IdPipe, paymentProviderOf, Public, Rate, RATE_LIMITER, tooManyRequests, type ApiConfig, type AuthedRequest } from './access';
+import { RATE_POLICY, type RateLimiter } from './rate-limit';
+
+/** Resolves the site from the verified host, then counts the request against that tenant's budget. */
+async function resolveSite(config: ApiConfig, limiter: RateLimiter, req: AuthedRequest, res: Response) {
+  const host = req.headers['x-site-host'];
+  if (typeof host !== 'string') throw new NotFoundException('This site was not found');
+  const resolved = await s.resolveSiteHost(config.db, host);
+  if (!resolved) throw new NotFoundException('This site was not found');
+  const rateClass = req.rateClass ?? 'public-read';
+  if (!(await limiter.hit(`${rateClass}:t:${resolved.tenantId}`, Math.ceil(RATE_POLICY[rateClass].tenant * (config.rateLimitScale ?? 1))))) throw tooManyRequests(res);
+  return { ...resolved, ctx: s.makeCtx(config, resolved.tenantId, 'guest:website') };
+}
 
 /** Tenant context comes only from a verified, published host. Anything the browser claims about a tenant is ignored. */
 @Public()
 @Controller('v1/public')
 export class PublicController {
-  private readonly gateway: SimulatedPaymentGateway;
+  private readonly gateway: PaymentGatewayAdapter | null;
 
-  constructor(@Inject(CONFIG) private readonly config: ApiConfig) {
-    this.gateway = new SimulatedPaymentGateway(config.simulatorPaymentSecret);
+  constructor(
+    @Inject(CONFIG) private readonly config: ApiConfig,
+    @Inject(RATE_LIMITER) private readonly limiter: RateLimiter,
+  ) {
+    // Only the simulator exists. Without it there is nothing to take a payment with, and booking says so.
+    this.gateway = paymentProviderOf(config) === 'simulator' ? new SimulatedPaymentGateway(config.simulatorPaymentSecret) : null;
   }
 
-  private async site(req: Request) {
-    const host = req.headers['x-site-host'];
-    if (typeof host !== 'string') throw new NotFoundException('This site was not found');
-    const resolved = await s.resolveSiteHost(this.config.db, host);
-    if (!resolved) throw new NotFoundException('This site was not found');
-    return { ...resolved, ctx: s.makeCtx(this.config, resolved.tenantId, 'guest:website') };
+  private site(req: AuthedRequest, res: Response) {
+    return resolveSite(this.config, this.limiter, req, res);
   }
 
   @Get('site')
-  async getSite(@Req() req: Request) {
-    const { ctx, siteId, propertyId } = await this.site(req);
+  async getSite(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
+    const { ctx, siteId, propertyId } = await this.site(req, res);
     const { content } = await s.getPublishedSiteContent(ctx, siteId);
     return withTenant(ctx.db, ctx.tenantId, async (tx) => {
       const [property] = await tx.select({ name: schema.properties.name, checkInTime: schema.properties.checkInTime, checkOutTime: schema.properties.checkOutTime, currency: schema.properties.currency, timezone: schema.properties.timezone, address: schema.properties.address }).from(schema.properties).where(eq(schema.properties.id, propertyId));
       const rooms = await tx.select({ name: schema.roomTypes.name, description: schema.roomTypes.description, maxOccupancy: schema.roomTypes.maxOccupancy }).from(schema.roomTypes).where(eq(schema.roomTypes.propertyId, propertyId)).orderBy(asc(schema.roomTypes.sortOrder));
       const [state] = await tx.select({ businessDate: schema.propertyCloseState.businessDate }).from(schema.propertyCloseState).where(eq(schema.propertyCloseState.propertyId, propertyId));
-      return { hotel: property, content, rooms, businessDate: state?.businessDate, paymentsSimulated: true };
+      return { hotel: property, content, rooms, businessDate: state?.businessDate, paymentsSimulated: this.gateway?.simulated ?? false };
     });
   }
 
   @Get('search')
-  async search(@Req() req: Request, @Query() query: unknown) {
-    const { ctx, propertyId } = await this.site(req);
+  async search(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response, @Query() query: unknown) {
+    const { ctx, propertyId } = await this.site(req, res);
     return s.searchOffers(ctx, { propertyId, ...c.publicSearchSchema.parse(query) });
   }
 
+  @Rate('public-quote')
   @Post('quotes')
-  async quote(@Req() req: Request, @Body() body: unknown) {
-    const { ctx, propertyId } = await this.site(req);
-    return s.createQuote(ctx, { propertyId, ...c.publicQuoteSchema.parse(body) });
+  async quote(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const { ctx, propertyId } = await this.site(req, res);
+    return s.createPublicQuote(ctx, { propertyId, ...c.publicQuoteSchema.parse(body) });
   }
 
   @Get('quotes/:id')
-  async getQuote(@Req() req: Request, @Param('id', IdPipe) id: string) {
-    const { ctx, propertyId } = await this.site(req);
+  async getQuote(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response, @Param('id', IdPipe) id: string) {
+    const { ctx, propertyId } = await this.site(req, res);
     return withTenant(ctx.db, ctx.tenantId, async (tx) => {
       const [quote] = await tx.select().from(schema.quotes).where(and(eq(schema.quotes.id, id), eq(schema.quotes.propertyId, propertyId)));
       if (!quote) throw new NotFoundException('This price is no longer available');
@@ -76,24 +89,45 @@ export class PublicController {
     });
   }
 
+  @Rate('public-book')
   @Post('bookings')
-  async book(@Req() req: Request, @Body() body: unknown) {
-    const { ctx, siteId } = await this.site(req);
-    return s.startDirectBooking(ctx, { siteId, ...c.publicBookingSchema.parse(body), gateway: this.gateway });
+  async book(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const { ctx, siteId } = await this.site(req, res);
+    const input = c.publicBookingSchema.parse(body);
+    if (!this.gateway) throw new s.DomainError('payments_unavailable', 'Online payment is not available yet. Please call the hotel to book.', 503);
+    const limits = this.config.holdLimits ?? DEFAULT_HOLD_LIMITS;
+    return s.startDirectBooking(ctx, { siteId, ...input, gateway: this.gateway, visitor: { clientKey: req.clientKey, maxActiveHolds: limits.perClient, maxShareOfRooms: limits.shareOfRooms } });
   }
 
   /** Reads server state. Reaching a confirmation URL cannot change it. */
   @Get('bookings/:id')
-  async status(@Req() req: Request, @Param('id', IdPipe) id: string) {
-    const { ctx, propertyId } = await this.site(req);
+  async status(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response, @Param('id', IdPipe) id: string) {
+    const { ctx, propertyId } = await this.site(req, res);
     return s.getBookingStatus(ctx, id, propertyId);
   }
 
+  @Rate('public-event')
+  @Post('events')
+  async event(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const { ctx, siteId } = await this.site(req, res);
+    return s.recordWebEvent(ctx, { siteId, ...c.publicEventSchema.parse(body) });
+  }
+}
+
+/** Registered only when the payment simulator is allowed, which is never in production. Not registered means not found. */
+@Public()
+@Controller('v1/public')
+export class SimulatorController {
+  constructor(
+    @Inject(CONFIG) private readonly config: ApiConfig,
+    @Inject(RATE_LIMITER) private readonly limiter: RateLimiter,
+  ) {}
+
   /** Stands in for a hosted gateway page. Goes through the same event handling as a signed webhook. */
+  @Rate('public-pay')
   @Post('simulator/pay')
-  async simulatePayment(@Req() req: Request, @Body() body: unknown) {
-    if (this.config.production) throw new ForbiddenException('The payment simulator is not available here');
-    const { ctx, propertyId } = await this.site(req);
+  async simulatePayment(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const { ctx, propertyId } = await resolveSite(this.config, this.limiter, req, res);
     const input = c.simulatorPaySchema.parse(body);
     const intent = await withTenant(ctx.db, ctx.tenantId, async (tx) => (await tx.select().from(schema.paymentIntents).where(and(eq(schema.paymentIntents.id, input.paymentIntentId), eq(schema.paymentIntents.propertyId, propertyId))))[0]);
     if (!intent) throw new NotFoundException('Booking not found');
@@ -106,18 +140,16 @@ export class PublicController {
       currency: intent.currency,
     });
   }
-
-  @Post('events')
-  async event(@Req() req: Request, @Body() body: unknown) {
-    const { ctx, siteId } = await this.site(req);
-    return s.recordWebEvent(ctx, { siteId, ...c.publicEventSchema.parse(body) });
-  }
 }
 
-/** Provider-authenticated intake. The signature is checked against the raw bytes before anything is parsed. */
+/**
+ * Provider-authenticated intake. The signature is checked against the raw bytes before anything is parsed.
+ * Only simulators exist, so this is registered only where they are allowed. A real provider brings its own secret per connection.
+ */
 @Public()
+@Rate('webhook')
 @Controller('v1/webhooks')
-export class WebhooksController {
+export class SimulatorWebhooksController {
   private readonly gateway: SimulatedPaymentGateway;
 
   constructor(@Inject(CONFIG) private readonly config: ApiConfig) {

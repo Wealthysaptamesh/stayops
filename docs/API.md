@@ -4,7 +4,9 @@ Request bodies are validated by the zod schemas in `packages/contracts/src/index
 
 ## Conventions
 
-- **Sessions:** HMAC-signed `stayops_session` cookie. Simulated identity only (ADR 0003), and the API refuses to start in production with it.
+- **Sessions:** an opaque token in an HttpOnly cookie, `stayops_session` locally and `__Host-stayops_session` in production. Only a keyed hash is stored, and sessions can be revoked. See ADR 0005. `GET /v1/auth/session`, `GET /v1/auth/config`, `GET /v1/auth/sessions`, `POST /v1/auth/sessions/:id/revoke`, `POST /v1/auth/sign-out`, `POST /v1/auth/sign-out-everywhere`.
+- **Sign-in:** `GET /v1/auth/oidc/start` and `GET /v1/auth/oidc/callback` with `IDENTITY_PROVIDER=oidc`. `POST /v1/auth/dev-sign-in` exists only with simulated identity, which refuses production and any non-loopback address. Neither route is registered in the other mode.
+- **Limits:** a 429 with `Retry-After` when a per-client or per-tenant budget is used up. See `docs/SECURITY_HEADERS.md`. Booking also returns 429 with `too_many_holds` or `holds_busy`, and 503 with `payments_unavailable` when no payment provider is set.
 - **Authorization:** every property route names a permission (`packages/domain/src/permissions.ts`) and every ID in a URL is checked against the property. A record in another hotel reports as not found.
 - **Errors:** `{ error: { code, message, fields?, details? } }`. Validation fails with 422.
 - **Safe retries:** requests that move money or create records carry an `idempotencyKey`. A replay returns the first result.

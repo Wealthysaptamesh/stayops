@@ -1,26 +1,33 @@
 import { connect } from '@stayops/db';
 import { FixedClock, systemClock } from '@stayops/domain';
+import { redisConnectionFrom } from '@stayops/services';
+import { Redis } from 'ioredis';
 import { createApp } from './app';
+import { loadApiEnvironment } from './config';
+import { RedisRateLimiter } from './rate-limit';
 
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-}
+const env = loadApiEnvironment(process.env);
 
-const { db } = await connect(required('DATABASE_URL'), 20);
+const { db } = await connect(env.databaseUrl, 20);
 // A fixed clock exists for labelled demonstrations and browser tests only.
-const clock = process.env.STAYOPS_FIXED_NOW ? new FixedClock(new Date(process.env.STAYOPS_FIXED_NOW)) : systemClock;
+const clock = !env.production && process.env.STAYOPS_FIXED_NOW ? new FixedClock(new Date(process.env.STAYOPS_FIXED_NOW)) : systemClock;
+const rateLimiter = env.redisUrl ? new RedisRateLimiter(new Redis({ ...redisConnectionFrom(env.redisUrl), maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: false })) : undefined;
 
 const app = await createApp({
   db,
   clock,
-  sessionSecret: required('SESSION_SECRET'),
-  identityProvider: process.env.IDENTITY_PROVIDER ?? 'simulated',
-  simulatorPaymentSecret: required('SIMULATOR_PAYMENT_SECRET'),
-  allowedOrigins: [process.env.MANAGER_WEB_URL ?? 'http://localhost:3000'],
-  production: process.env.NODE_ENV === 'production',
+  sessionSecret: env.sessionSecret,
+  identityProvider: env.identityProvider,
+  simulatorPaymentSecret: env.simulatorPaymentSecret,
+  allowedOrigins: env.allowedOrigins,
+  production: env.production,
+  https: env.https,
+  paymentProvider: env.paymentProvider,
+  oidc: env.oidc,
+  trustedProxies: env.trustedProxies,
+  rateLimiter,
+  rateLimitScale: env.rateLimitScale,
+  holdLimits: env.holdLimits,
 });
-const port = Number(process.env.API_PORT ?? 4000);
-await app.listen(port);
-console.log(`StayOps API listening on http://localhost:${port}`);
+await app.listen(env.port, env.host);
+console.log(`StayOps API listening on http://${env.host}:${env.port}`);

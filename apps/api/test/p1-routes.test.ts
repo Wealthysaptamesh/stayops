@@ -29,7 +29,7 @@ const groupBody = (h: TestHotel) => ({ name: 'Sharma Wedding', contactName: 'R. 
 beforeAll(async () => {
   const { db } = await testDb();
   const clock = (await makeHotel()).clock;
-  app = await createApp({ db, clock, sessionSecret: 'test-session-secret', identityProvider: 'simulated', simulatorPaymentSecret: 'test-simulator-secret', allowedOrigins: ['http://localhost:3000'] });
+  app = await createApp({ db, clock, sessionSecret: 'test-session-secret', identityProvider: 'simulated', simulatorPaymentSecret: 'test-simulator-secret', allowedOrigins: ['http://localhost:3000'], rateLimitScale: 1000 });
   await app.init();
   server = app.getHttpServer();
 });

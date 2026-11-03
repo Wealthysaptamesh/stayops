@@ -3,7 +3,7 @@
 import type { Permission, Role } from '@stayops/domain';
 import { useQuery } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api } from './api';
+import { api, ApiError } from './api';
 
 export interface SessionProperty {
   propertyId: string;
@@ -84,6 +84,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return (
       <div role="status" className="flex min-h-dvh items-center justify-center text-sm text-muted">
         Opening your hotel…
+      </div>
+    );
+  }
+  // An outage is not a sign-in problem. Sending someone to sign in would only fail again.
+  if (!value && query.isError && !(query.error instanceof ApiError && query.error.status > 0 && query.error.status < 500)) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-2 p-6 text-center">
+        <p className="text-sm font-semibold">StayOps cannot be reached right now.</p>
+        <p className="text-sm text-muted">Please try again in a moment.</p>
+        <button type="button" className="text-sm text-primary underline" onClick={() => query.refetch()}>
+          Try again
+        </button>
       </div>
     );
   }

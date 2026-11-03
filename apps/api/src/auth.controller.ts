@@ -1,36 +1,59 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { devSignInSchema } from '@stayops/contracts';
+import { safeErrorMessage } from '@stayops/db';
 import { can, PERMISSIONS, type Role } from '@stayops/domain';
-import { findIdentity, listMemberships, loadDisplayName, loadGrants } from '@stayops/services';
-import type { Response } from 'express';
-import { CONFIG, Public, SESSION_COOKIE, type ApiConfig, type AuthedRequest } from './access';
-import { signSession } from './session';
+import { createAuthSession, findIdentity, listMemberships, listUserSessions, loadDisplayName, loadGrants, makeCtx, revokeAuthSession, revokeUserSessions, SESSION_ABSOLUTE_MS } from '@stayops/services';
+import type { CookieOptions, Request, Response } from 'express';
+import { CONFIG, IdPipe, Public, Rate, sessionCookieName, type ApiConfig, type AuthedRequest } from './access';
+import { openTransaction, OidcService, TRANSACTION_COOKIE } from './oidc';
 
-const SESSION_HOURS = 12;
+export const OIDC_SERVICE = Symbol('OIDC_SERVICE');
 
-/** Development identity only. See ADR 0003. Local grants stay authoritative when a real provider replaces this. */
+export const baseCookie = (config: Pick<ApiConfig, 'production'>): CookieOptions => ({ httpOnly: true, sameSite: 'lax', secure: Boolean(config.production), path: '/' });
+
+const setSessionCookie = (res: Response, config: ApiConfig, token: string) => res.cookie(sessionCookieName(config), token, { ...baseCookie(config), maxAge: SESSION_ABSOLUTE_MS });
+
 @Controller('v1/auth')
 export class AuthController {
-  constructor(@Inject(CONFIG) private readonly config: ApiConfig) {}
+  constructor(
+    @Inject(CONFIG) private readonly config: ApiConfig,
+    @Inject(OIDC_SERVICE) private readonly oidc: OidcService | null,
+  ) {}
 
+  /** Lets the sign-in page offer the right thing. Says nothing about any account. */
   @Public()
-  @Post('dev-sign-in')
-  async devSignIn(@Body() body: unknown, @Res({ passthrough: true }) res: Response) {
-    const { subject } = devSignInSchema.parse(body);
-    const identity = await findIdentity(this.config.db, subject);
-    if (!identity) throw new UnauthorizedException('That account does not exist');
-    const [membership] = await listMemberships(this.config.db, identity.userId);
-    if (!membership) throw new UnauthorizedException('That account has no active hotel');
-    const exp = this.config.clock.now().getTime() + SESSION_HOURS * 3_600_000;
-    const token = signSession({ userId: identity.userId, tenantId: membership.tenantId, membershipId: membership.membershipId, exp }, this.config.sessionSecret);
-    res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: Boolean(this.config.production), maxAge: SESSION_HOURS * 3_600_000, path: '/' });
-    return { ok: true };
+  @Get('config')
+  authConfig() {
+    return { mode: this.config.identityProvider };
   }
 
+  /** The session is revoked on the server, so a copied cookie stops working now rather than when it expires. */
   @Post('sign-out')
   @HttpCode(200)
-  signOut(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie(SESSION_COOKIE, { path: '/' });
+  async signOut(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
+    await revokeAuthSession(req.ctx, { sessionId: req.session.sessionId, userId: req.session.userId, reason: 'Signed out' });
+    res.clearCookie(sessionCookieName(this.config), baseCookie(this.config));
+    return { ok: true, logoutUrl: await this.oidc?.logoutUrl().catch(() => null) ?? null };
+  }
+
+  @Post('sign-out-everywhere')
+  @HttpCode(200)
+  async signOutEverywhere(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
+    const revoked = await revokeUserSessions(req.ctx, { userId: req.session.userId, reason: 'Signed out everywhere' });
+    res.clearCookie(sessionCookieName(this.config), baseCookie(this.config));
+    return { ok: true, revoked };
+  }
+
+  @Get('sessions')
+  async sessions(@Req() req: AuthedRequest) {
+    const rows = await listUserSessions(req.ctx, req.session.userId);
+    return rows.map((row) => ({ ...row, current: row.id === req.session.sessionId }));
+  }
+
+  @Post('sessions/:id/revoke')
+  @HttpCode(200)
+  async revoke(@Req() req: AuthedRequest, @Param('id', IdPipe) id: string) {
+    if (!(await revokeAuthSession(req.ctx, { sessionId: id, userId: req.session.userId, reason: 'Revoked by the user' }))) throw new NotFoundException('That session was not found');
     return { ok: true };
   }
 
@@ -44,7 +67,93 @@ export class AuthController {
       displayName: await loadDisplayName(this.config.db, req.session.tenantId, req.session.userId),
       tenant: tenant ? { id: tenant.tenantId, name: tenant.tenantName, status: tenant.tenantStatus } : null,
       identityProvider: this.config.identityProvider,
+      mfa: req.session.mfa,
       properties: grants.map((g) => ({ ...g, permissions: PERMISSIONS.filter((p) => can(g.role as Role, p)) })),
     };
+  }
+}
+
+/** The account picker. Registered only with simulated identity, which refuses production and any non-loopback address. See ADR 0003. */
+@Controller('v1/auth')
+export class DevAuthController {
+  constructor(@Inject(CONFIG) private readonly config: ApiConfig) {}
+
+  @Public()
+  @Rate('sign-in')
+  @Post('dev-sign-in')
+  async devSignIn(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
+    const origin = req.headers.origin;
+    if (origin && !this.config.allowedOrigins.includes(origin)) throw new ForbiddenException('Origin not allowed');
+    const { subject } = devSignInSchema.parse(body);
+    const identity = await findIdentity(this.config.db, subject);
+    if (!identity) throw new UnauthorizedException('That account does not exist');
+    const [membership] = await listMemberships(this.config.db, identity.userId);
+    if (!membership) throw new UnauthorizedException('That account has no active hotel');
+    const { token } = await createAuthSession(this.config, { tenantId: membership.tenantId, userId: identity.userId, membershipId: membership.membershipId, provider: 'simulated', mfa: false, secret: this.config.sessionSecret });
+    setSessionCookie(res, this.config, token);
+    return { ok: true };
+  }
+}
+
+/** Authorization code flow with PKCE. Local memberships and grants stay authoritative, so the provider proves only who someone is. */
+@Controller('v1/auth/oidc')
+export class OidcController {
+  constructor(
+    @Inject(CONFIG) private readonly config: ApiConfig,
+    @Inject(OIDC_SERVICE) private readonly oidc: OidcService,
+  ) {}
+
+  private get appBase(): string {
+    return (this.config.oidc as NonNullable<ApiConfig['oidc']>).appBaseUrl;
+  }
+
+  private refuse(res: Response, reason: string) {
+    res.clearCookie(TRANSACTION_COOKIE, baseCookie(this.config));
+    res.redirect(302, `${this.appBase}/sign-in?error=${reason}`);
+  }
+
+  @Public()
+  @Rate('sign-in')
+  @Get('start')
+  async start(@Query('returnTo') returnTo: unknown, @Res() res: Response) {
+    try {
+      const { url, sealed } = await this.oidc.begin(returnTo, this.config.clock.now().getTime());
+      res.cookie(TRANSACTION_COOKIE, sealed, { ...baseCookie(this.config), maxAge: 10 * 60_000 });
+      res.redirect(302, url);
+    } catch (err) {
+      console.error(`Sign-in could not start: ${safeErrorMessage(err)}`);
+      this.refuse(res, 'unavailable');
+    }
+  }
+
+  @Public()
+  @Rate('sign-in')
+  @Get('callback')
+  async callback(@Req() req: Request, @Res() res: Response) {
+    const transaction = openTransaction(req.cookies?.[TRANSACTION_COOKIE], this.config.sessionSecret, this.config.clock.now().getTime());
+    if (!transaction) return this.refuse(res, 'expired');
+    let login;
+    try {
+      login = await this.oidc.finish(req.originalUrl.split('?')[1] ?? '', transaction);
+    } catch (err) {
+      console.error(`Sign-in failed: ${safeErrorMessage(err)}`);
+      return this.refuse(res, 'failed');
+    }
+    const identity = await findIdentity(this.config.db, login.subject);
+    if (!identity) return this.refuse(res, 'not_linked');
+    const [membership] = await listMemberships(this.config.db, identity.userId);
+    if (!membership) return this.refuse(res, 'no_access');
+    const grants = await loadGrants(this.config.db, membership.tenantId, membership.membershipId);
+    if (!grants.length) return this.refuse(res, 'no_access');
+    const mfaRoles = (this.config.oidc as NonNullable<ApiConfig['oidc']>).mfaRoles;
+    if (grants.some((g) => mfaRoles.includes(g.role as Role)) && !login.mfa) {
+      const ctx = makeCtx(this.config, membership.tenantId, `user:${identity.userId}`);
+      console.warn(`Sign-in refused without MFA: ${ctx.actor}`);
+      return this.refuse(res, 'mfa_required');
+    }
+    const { token } = await createAuthSession(this.config, { tenantId: membership.tenantId, userId: identity.userId, membershipId: membership.membershipId, provider: 'oidc', mfa: login.mfa, secret: this.config.sessionSecret });
+    res.clearCookie(TRANSACTION_COOKIE, baseCookie(this.config));
+    setSessionCookie(res, this.config, token);
+    res.redirect(302, `${this.appBase}${transaction.returnTo}`);
   }
 }

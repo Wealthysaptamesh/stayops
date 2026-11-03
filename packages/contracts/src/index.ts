@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
-const localDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date in YYYY-MM-DD format');
+/** A date on the calendar. The pattern alone lets 2026-13-45 reach the database and rolls 30 February into March. */
+export function isLocalDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+const localDate = z.string().refine(isLocalDate, 'Use a date in YYYY-MM-DD format');
 const uuid = z.uuid();
 const minor = z.number().int('Use whole paise');
 const positiveMinor = minor.positive('Must be more than zero');
@@ -185,7 +192,7 @@ export const publicSearchSchema = z.object({
 export const publicQuoteSchema = z.object({ productId: uuid, ratePlanId: uuid, checkIn: localDate, checkOut: localDate, adults: z.number().int().min(1).max(40), children: z.number().int().min(0).max(40).default(0) });
 export const publicBookingSchema = z.object({
   quoteId: uuid,
-  guest: z.object({ fullName: nonEmpty.max(200), phone: z.string().trim().min(6, 'Enter a phone number').max(40), email: z.email('Enter a valid email address') }),
+  guest: z.object({ fullName: nonEmpty.max(200), phone: z.string().trim().max(40).refine((v) => /^\+?[\d\s().-]+$/.test(v) && v.replace(/\D/g, '').length >= 6, 'Enter a phone number'), email: z.email('Enter a valid email address') }),
 });
 export const publicEventSchema = z.object({
   sessionId: z.string().min(8).max(100),

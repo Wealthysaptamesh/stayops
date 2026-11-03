@@ -13,7 +13,7 @@ export interface HoldResult {
   roomIds: string[];
 }
 
-export async function createHoldTx(tx: Tx, ctx: Ctx, input: { quoteId: string }): Promise<HoldResult> {
+export async function createHoldTx(tx: Tx, ctx: Ctx, input: { quoteId: string; clientKey?: string }): Promise<HoldResult> {
   const [quote] = await tx.select().from(schema.quotes).where(eq(schema.quotes.id, input.quoteId));
   if (!quote) throw notFound('Quote');
   const now = ctx.clock.now();
@@ -33,6 +33,7 @@ export async function createHoldTx(tx: Tx, ctx: Ctx, input: { quoteId: string })
       fromDate: quote.checkIn,
       toDate: quote.checkOut,
       expiresAt,
+      clientKey: input.clientKey,
     })
     .returning({ id: schema.inventoryHolds.id });
   const id = hold?.id as string;

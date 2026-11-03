@@ -23,6 +23,12 @@ Hotel operations SaaS for independent Indian hotels with 10–100 rooms. Working
 - `SELECT ... FOR UPDATE` needs UPDATE rights, which append-only tables do not grant. Use an advisory lock there.
 - Take the close fence first in any transaction that changes reservations or money (`close-fence.ts`), then folio or reservation locks, then inventory locks.
 - `packages/*` export TypeScript directly. NestJS uses explicit `@Inject()` because tsx does not emit decorator metadata.
+- The public site quotes through `createPublicQuote`, which sells only what search offers, and books through `startDirectBooking`, which makes one quote one purchase. Never call `createQuote` or `createHold` from a public route.
+- Everything listens on loopback locally. Simulated identity and the payment simulator refuse any other address and refuse production. Register dev-only routes conditionally in `createApp` rather than guarding them inside a handler.
+- No credential in a tracked file, ever. Secrets come from `.env` locally (`npm run secrets:init`) and a secret manager elsewhere. Never print one. See `docs/SECRETS.md`.
+- Log errors through `safeErrorLog` or `safeErrorMessage`. A failed query carries its bound values, which can be guest details.
+- `SECURITY DEFINER` lookups belong to `stayops_lookup`, with an explicit read policy on each table they touch. Local Postgres hides mistakes here because the owner is a superuser: `packages/db/test/rls-plain-owner.test.ts` is the check.
+- A page that needs a script nonce must render per request.
 - Simulators must stay labelled. Passing a simulator is not certification of a live integration.
 - Production deployment, real charges, live channel publication and real outbound messages need the owner's separate authorization.
 

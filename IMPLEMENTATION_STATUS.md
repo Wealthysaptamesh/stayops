@@ -1,6 +1,6 @@
 # StayOps implementation status
 
-Last updated 1 November 2026. Status terms: **verified** (implemented, automated evidence), **implemented** (built, thin evidence), **simulated** (works only against a labelled simulator), **partial** (part of the release scope is done and the rest is named), **planned** (not built), **blocked** (needs something external).
+Last updated 2 November 2026. Status terms: **verified** (implemented, automated evidence), **implemented** (built, thin evidence), **simulated** (works only against a labelled simulator), **partial** (part of the release scope is done and the rest is named), **planned** (not built), **blocked** (needs something external).
 
 Nothing here is production-ready. No hotel has used this software. Everything runs on synthetic data, and no live integration exists. Planned scope and built scope are different things: read the "missing" column.
 
@@ -24,7 +24,7 @@ Nothing here is production-ready. No hotel has used this software. Everything ru
 | F14 | Housekeeping | P0 in-app, P1 push | partial | Task from checkout, workflow, version safety, sent versus accepted, escalation: `checkout.test.ts`, `cycle.test.ts`, T14. Staff phone view verified. **Push, offline queue, zones and stayover scheduling not built.** |
 | F15 | Staff attendance | P1 | partial | Shifts including overnight, raw immutable punches, corrections with approval, nobody decides their own, missing punches reported rather than guessed, CSV export labelled as not payroll, signed-in phone clock: `attendance.test.ts`, T15, `e2e/p1.spec.ts`. **Shared kiosk not built, so signed-in phones are the only supported path, and the invariant's limited kiosk access applies to nothing yet. Roster planning screen and leave labels not built.** |
 | F16 | Hotel website and booking engine | P0 staging | partial | Host routing, search, quote, hold, simulated payment, late-capture recovery, second-capture recovery, consent, versions and rollback, second tenant: `direct-booking.test.ts`, `review-boundaries.test.ts`, `api.test.ts`, T07, T16. **Real gateway, custom-domain verification and TLS, media and SEO controls not built.** |
-| F17 | SaaS platform | P0 isolation | partial | Forced row security, composite foreign keys, role and property scoping, audit log, restore drill: `rls.test.ts`, `api.test.ts`, `p1-routes.test.ts`, `restore.test.ts`, T13, T18. **Billing, entitlement enforcement, support console, data export and offboarding not built.** |
+| F17 | SaaS platform | P0 isolation | partial | Forced row security, also under a non-superuser owner, composite foreign keys, role and property scoping, audit log, restore drill, OIDC sign-in with MFA enforcement and revocable sessions against a local test issuer only: `rls.test.ts`, `rls-plain-owner.test.ts`, `auth-oidc.test.ts`, `security.test.ts`, `api.test.ts`, `p1-routes.test.ts`, `restore.test.ts`, T13, T18. **Billing, entitlement enforcement, support console, data export and offboarding not built.** |
 
 ## TRD verification scenarios
 
@@ -57,11 +57,14 @@ Nothing here is production-ready. No hotel has used this software. Everything ru
 
 ## Known gaps a reader should not miss
 
-These came out of the independent review or were decided during it. They are not hidden in the tables above. Full list in `docs/VERIFICATION.md`.
+These came out of the independent review, or the end-to-end verification of 2 November, or were decided during them. They are not hidden in the tables above. Full lists in `docs/VERIFICATION.md` and `docs/verification/2026-11-02-end-to-end.md`.
 
+- **No real identity provider is connected.** The OIDC adapter, MFA enforcement and revocable sessions are built and tested against a labelled local issuer only. See ADR 0005. A provider must be chosen and its MFA claims tested.
+- **Rate limits and hold caps are unproven values.** They were chosen without production traffic. Someone with many addresses can still tie up half a hotel for 10 minutes at a time, and a bot check needs a provider. See `docs/SECURITY_HEADERS.md`.
+- **The web apps need a trusted edge in front.** Without one, a client talking straight to a web app can claim other addresses and escape its per-client limit. The per-tenant limit still applies.
+- **A guest is not told about desk changes.** The status page now shows a cancellation, but not new dates or rooms, and no outbound messages exist.
 - **Stock issues post no cost.** Goods bought stay in the stock account, so operational profit does not show linen or consumables as used. The report says so.
-- **Row security under a non-superuser owner is untested.** Local Postgres runs the owner as superuser. With a plain owner, `FORCE ROW LEVEL SECURITY` may make the narrow lookups return nothing, which would fail closed. Check this before any deployment.
-- **Anonymous holds.** Each public booking holds a room for the hold period, limited only by the general rate limit. A stricter limit is needed before a public launch.
+- **Anonymous holds.** Each public booking on a new quote holds a room for the hold period, limited only by the general rate limit. Repeat submits of one quote no longer take more rooms. A stricter limit is needed before a public launch.
 - **A correction keeps the original tax rate** even if the new amount crosses a tax slab. This needs an accountant's decision.
 - **Webhook signatures use one simulator secret**, bound to the connection in the signature. A real provider needs its own secret per connection.
 
@@ -75,4 +78,4 @@ See `docs/VERIFICATION.md` for commands, results and what each test could not pr
 |---|---|
 | Local with Docker | Working. Used for all evidence above. |
 | Staging | Does not exist. |
-| Production | Does not exist. Separate authorization required. The API refuses to start in production with simulated identity. |
+| Production | Does not exist. Separate authorization required. The API refuses to start in production with simulated identity, the payment simulator or template secrets. |

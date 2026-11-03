@@ -3,11 +3,19 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=24.0.0 <25" },
-  "workspaces": ["apps/*", "packages/*"],
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
+    "secrets:init": "node scripts/local-secrets.mjs init",
+    "secrets:rotate": "node scripts/local-secrets.mjs rotate",
+    "auth:link": "tsx --env-file=.env scripts/link-identity.ts",
     "db:generate": "npm run generate -w @stayops/db",
     "db:migrate": "tsx --env-file=.env packages/db/src/migrate-cli.ts",
     "db:reset": "tsx --env-file=.env packages/db/src/reset-cli.ts",
@@ -31,6 +39,7 @@
     "@types/node": "24.19.2",
     "concurrently": "10.0.6",
     "eslint": "10.14.0",
+    "jose": "6.2.12",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1",

@@ -10,8 +10,8 @@ const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-int
 const serif = Newsreader({ subsets: ['latin'], display: 'swap', variable: '--font-serif' });
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { data } = await getSite();
-  if (!data) return { title: 'Hotel not found' };
+  const { data, status } = await getSite();
+  if (!data) return { title: status === 404 ? 'Hotel not found' : 'Temporarily unavailable' };
   return { title: { default: data.content.heading ?? data.hotel.name, template: `%s · ${data.hotel.name}` }, description: data.content.tagline ?? '', robots: { index: false } };
 }
 

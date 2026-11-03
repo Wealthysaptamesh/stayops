@@ -1,4 +1,7 @@
 import { defineConfig } from 'vitest/config';
+import { testDatabaseUrls } from './test-support/database-urls';
+
+const urls = testDatabaseUrls();
 
 export default defineConfig({
   test: {
@@ -9,8 +12,9 @@ export default defineConfig({
     hookTimeout: 60_000,
     pool: 'forks',
     env: {
-      TEST_DATABASE_URL: 'postgres://stayops_app:REPLACE_ME@localhost:54329/stayops_test',
-      TEST_DATABASE_ADMIN_URL: 'postgres://stayops_owner:REPLACE_ME@localhost:54329/stayops_test',
+      TEST_DATABASE_URL: urls.app,
+      TEST_DATABASE_ADMIN_URL: urls.admin,
+      // Not credentials: these sign nothing outside a test process, and the production checks would refuse them.
       SESSION_SECRET: 'test-session-secret',
       SIMULATOR_PAYMENT_SECRET: 'test-simulator-secret',
     },

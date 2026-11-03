@@ -9,7 +9,7 @@ One calm workspace for bookings, rooms, revenue and the daily close. A hotel ope
 Needs Node 24 and Docker.
 
 ```bash
-cp .env.example .env
+npm run secrets:init
 npm install
 npm run infra:up
 npm run db:reset
@@ -24,7 +24,7 @@ npm run dev
 | Second tenant's website | http://neem.localhost:3001 |
 | API | http://localhost:4000 |
 
-Sign in at http://localhost:3000/sign-in by choosing a demonstration account. Identity is simulated, so there is no password.
+Sign in at http://localhost:3000/sign-in by choosing a demonstration account. Identity is simulated locally, so there is no password. This picker does not exist in a production build or off this machine. Real sign-in uses an OIDC provider: see [ADR 0005](docs/decisions/0005-identity-and-sessions.md) and [docs/SECRETS.md](docs/SECRETS.md).
 
 The seed creates the business date from today's date in India. Run `npm run db:reset && npm run db:seed` to start again.
 
