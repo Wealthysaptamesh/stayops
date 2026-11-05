@@ -27,3 +27,4 @@ next-env.d.ts
 
 # A separate client proposal with quotation and pricing. Not part of this build.
 DIAMOND_LIVING_DELIVERABLES/
+.neon

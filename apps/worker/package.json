@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file=../../.env src/main.ts",
-    "start": "tsx --env-file=../../.env src/main.ts"
+    "start": "tsx --env-file=../../.env src/main.ts",
+    "start:production": "tsx src/main.ts"
   },
   "dependencies": {
     "@stayops/adapters": "*",
@@ -13,6 +14,7 @@
     "@stayops/domain": "*",
     "@stayops/services": "*",
     "bullmq": "6.5.3",
-    "ioredis": "6.0.0"
+    "ioredis": "6.0.0",
+    "tsx": "4.23.15"
   }
 }

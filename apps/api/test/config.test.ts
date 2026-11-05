@@ -86,6 +86,17 @@ describe('production', () => {
     else expect(loadApiEnvironment(production(over as Record<string, string | undefined>)).identityProvider).toBe('clerk');
   });
 
+  it('listens on the port the platform names when API_PORT is unset', () => {
+    expect(loadApiEnvironment(production({ PORT: '8080' })).port).toBe(8080);
+    expect(loadApiEnvironment(production({ PORT: '8080', API_PORT: '4000' })).port).toBe(4000);
+  });
+
+  it('takes the database pool size from DATABASE_POOL_MAX', () => {
+    expect(loadApiEnvironment(production()).databasePoolMax).toBe(20);
+    expect(loadApiEnvironment(production({ DATABASE_POOL_MAX: '3' })).databasePoolMax).toBe(3);
+    expect(() => loadApiEnvironment(production({ DATABASE_POOL_MAX: '0' }))).toThrow(/DATABASE_POOL_MAX/);
+  });
+
   it('error messages never contain a secret', () => {
     const secret = strong('z');
     for (const over of [{ SESSION_SECRET: `REPLACE_${secret}` }, { DATABASE_URL: `postgres://u:REPLACE_${secret}@h/d` }]) {

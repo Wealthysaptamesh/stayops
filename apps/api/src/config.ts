@@ -1,10 +1,12 @@
 import { ROLES, type Role } from '@stayops/domain';
-import { assertUsableConnectionUrl, assertUsableSecret } from '@stayops/services';
+import { assertUsableConnectionUrl, assertUsableSecret, poolSizeFrom } from '@stayops/services';
 import { assertSafeBinding } from './app';
 import type { OidcSettings } from './oidc';
 
 export interface ApiEnvironment {
   databaseUrl: string;
+  /** Connections this process may hold. `DATABASE_POOL_MAX`, default 20. */
+  databasePoolMax: number;
   redisUrl?: string;
   host: string;
   port: number;
@@ -71,9 +73,11 @@ export function loadApiEnvironment(env: NodeJS.ProcessEnv): ApiEnvironment {
 
   return {
     databaseUrl: assertUsableConnectionUrl('DATABASE_URL', env.DATABASE_URL),
+    databasePoolMax: poolSizeFrom(env.DATABASE_POOL_MAX, 20),
     redisUrl: env.REDIS_URL ? assertUsableConnectionUrl('REDIS_URL', env.REDIS_URL) : undefined,
     host,
-    port: Number(env.API_PORT ?? 4000),
+    // A container platform names the port it routes to in PORT. API_PORT, set locally, takes precedence.
+    port: Number(env.API_PORT ?? env.PORT ?? 4000),
     production,
     https: production,
     sessionSecret: assertUsableSecret('SESSION_SECRET', env.SESSION_SECRET),

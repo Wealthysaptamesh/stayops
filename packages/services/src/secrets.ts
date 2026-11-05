@@ -26,9 +26,27 @@ export function assertUsableSecret(name: string, value: string | undefined, reti
   return value;
 }
 
-export function redisConnectionFrom(url: string): { host: string; port: number; password?: string } {
+/**
+ * Connection options for ioredis and BullMQ. A `rediss://` address connects over TLS with the certificate checked, as a
+ * hosted Redis requires. The user name is kept, for providers that use Redis ACL users.
+ */
+export function redisConnectionFrom(url: string): { host: string; port: number; username?: string; password?: string; tls?: Record<string, never> } {
   const u = new URL(url);
-  return { host: u.hostname, port: Number(u.port || 6379), ...(u.password ? { password: decodeURIComponent(u.password) } : {}) };
+  return {
+    host: u.hostname,
+    port: Number(u.port || 6379),
+    ...(u.username ? { username: decodeURIComponent(u.username) } : {}),
+    ...(u.password ? { password: decodeURIComponent(u.password) } : {}),
+    ...(u.protocol === 'rediss:' ? { tls: {} } : {}),
+  };
+}
+
+/** How many database connections one process may hold. A free hosted database allows few, so a deployment can lower it. */
+export function poolSizeFrom(value: string | undefined, fallback: number): number {
+  if (value === undefined || value === '') return fallback;
+  const size = Number(value);
+  if (!Number.isInteger(size) || size < 1 || size > 100) throw new Error('DATABASE_POOL_MAX must be a whole number from 1 to 100');
+  return size;
 }
 
 /** The same rules for the password inside a connection URL. A URL that cannot be parsed is refused without being echoed. */
