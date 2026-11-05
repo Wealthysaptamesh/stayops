@@ -1,5 +1,6 @@
 'use client';
 
+import { MAX_PAYMENT_MINOR } from '@stayops/contracts';
 import { addDays } from '@stayops/domain';
 import type { CheckoutPreview, FolioView, PropertyCatalog, ReservationDetail } from '@stayops/services';
 import { Badge, Button, Card, CardHeader, Drawer, EmptyState, ErrorState, Field, Input, Loading, Notice, PageHeader, Select, Table, Td, Th, clsx } from '@stayops/ui';
@@ -33,6 +34,8 @@ function Detail({ id }: { id: string }) {
   const query = useDetail(id);
   const folio = useFolio(query.data?.folioIds[0]);
   const [panel, setPanel] = useState<Panel>(null);
+  // Checkout knows what is due today, which can be less than the whole stay when the guest leaves early.
+  const [checkoutDueMinor, setCheckoutDueMinor] = useState<number | null>(null);
   const autoOpened = useRef(false);
 
   useEffect(() => {
@@ -56,7 +59,8 @@ function Detail({ id }: { id: string }) {
   const f = folio.data;
   const canMove = can('reservation.move') && ['confirmed', 'held', 'checked_in'].includes(r.status);
   // The bill counts posted charges only. Nights still to post are owed as well, so they decide whether this is paid up.
-  const stillToPayMinor = (f?.balanceMinor ?? 0) + r.items.flatMap((i) => i.schedule).filter((s) => s.status === 'scheduled').reduce((sum, s) => sum + s.grossMinor, 0);
+  const scheduledMinor = r.items.flatMap((i) => i.schedule).filter((s) => s.status === 'scheduled').reduce((sum, s) => sum + s.grossMinor, 0);
+  const stillToPayMinor = (f?.balanceMinor ?? 0) + scheduledMinor;
   const stayEnded = r.status === 'cancelled' || r.status === 'no_show';
 
   return (
@@ -68,7 +72,7 @@ function Detail({ id }: { id: string }) {
           <>
             {r.status === 'confirmed' && can('reservation.check_in') && <Button variant="primary" disabled={r.allocationStatus !== 'allocated'} onClick={() => setPanel('checkin')}>Check in</Button>}
             {r.status === 'checked_in' && can('reservation.check_out') && <Button variant="primary" onClick={() => setPanel('checkout')}>Check out</Button>}
-            {f?.status === 'open' && can('payment.collect') && <Button onClick={() => setPanel('payment')}>Collect payment</Button>}
+            {f?.status === 'open' && can('payment.collect') && <Button onClick={() => { setCheckoutDueMinor(null); setPanel('payment'); }}>Collect payment</Button>}
             {canMove && <Button onClick={() => setPanel('move')}>Change stay</Button>}
             {['confirmed', 'held'].includes(r.status) && can('reservation.cancel') && <Button variant="danger" onClick={() => setPanel('cancel')}>Cancel</Button>}
           </>
@@ -232,8 +236,8 @@ function Detail({ id }: { id: string }) {
       )}
 
       <CheckInDrawer open={panel === 'checkin'} r={r} onClose={() => setPanel(null)} />
-      {panel === 'checkout' && f && <CheckOutDrawer r={r} folio={f} onClose={() => setPanel(null)} onCollect={() => setPanel('payment')} />}
-      {panel === 'payment' && f && <PaymentDrawer folio={f} onClose={() => setPanel(null)} />}
+      {panel === 'checkout' && f && <CheckOutDrawer r={r} folio={f} onClose={() => setPanel(null)} onCollect={(dueMinor) => { setCheckoutDueMinor(dueMinor); setPanel('payment'); }} />}
+      {panel === 'payment' && f && <PaymentDrawer folio={f} owedMinor={checkoutDueMinor ?? stillToPayMinor} includesUncharged={checkoutDueMinor === null && scheduledMinor > 0} onClose={() => setPanel(null)} />}
       {panel === 'charge' && f && <ChargeDrawer folio={f} onClose={() => setPanel(null)} />}
       {panel === 'move' && item && <MoveDrawer r={r} onClose={() => setPanel(null)} />}
       {panel === 'cancel' && <CancelDrawer r={r} onClose={() => setPanel(null)} />}
@@ -289,7 +293,7 @@ function CheckInDrawer({ open, r, onClose }: { open: boolean; r: ReservationDeta
   );
 }
 
-function CheckOutDrawer({ r, folio, onClose, onCollect }: { r: ReservationDetail; folio: FolioView; onClose: () => void; onCollect: () => void }) {
+function CheckOutDrawer({ r, folio, onClose, onCollect }: { r: ReservationDetail; folio: FolioView; onClose: () => void; onCollect: (dueMinor: number) => void }) {
   const { base } = useSession();
   const refresh = useRefresh();
   const item = r.items[0];
@@ -349,7 +353,7 @@ function CheckOutDrawer({ r, folio, onClose, onCollect }: { r: ReservationDetail
               </Notice>
             )}
             {blocked && (
-              <Notice tone="warning" title="Balance due" action={<Button size="sm" onClick={onCollect}>Collect</Button>}>
+              <Notice tone="warning" title="Balance due" action={<Button size="sm" onClick={() => onCollect(due)}>Collect</Button>}>
                 Collect {money(due, folio.currency)} before checking out.
               </Notice>
             )}
@@ -362,25 +366,38 @@ function CheckOutDrawer({ r, folio, onClose, onCollect }: { r: ReservationDetail
   );
 }
 
-function PaymentDrawer({ folio, onClose }: { folio: FolioView; onClose: () => void }) {
+/** `owedMinor` is what the guest still has to pay, including nights not charged yet, not only what is on the bill. */
+function PaymentDrawer({ folio, owedMinor, includesUncharged, onClose }: { folio: FolioView; owedMinor: number; includesUncharged: boolean; onClose: () => void }) {
   const { base } = useSession();
   const refresh = useRefresh();
-  const suggested = Math.max(0, folio.balanceMinor);
-  const [amount, setAmount] = useState(suggested ? rupeesInput(suggested) : '');
+  const owed = Math.max(0, owedMinor);
+  const [amount, setAmount] = useState(owed ? rupeesInput(owed) : '');
   const [method, setMethod] = useState('upi');
   const [reference, setReference] = useState('');
+  const [keepCredit, setKeepCredit] = useState(false);
   const keyRef = useRef(newKey());
   const minor = parseRupees(amount);
+  const tooLarge = minor !== null && minor > MAX_PAYMENT_MINOR;
+  // Paying ahead is allowed, as a deposit for charges to come, but only on purpose.
+  const extraMinor = minor !== null && !tooLarge ? minor - owed : 0;
+  const description = owedMinor > 0 ? `Still to pay ${money(owedMinor, folio.currency)}` : folio.balanceMinor < 0 ? `Credit ${money(-folio.balanceMinor, folio.currency)}` : 'Nothing to pay';
   const mutation = useMutation({
     mutationFn: () => api(`${base}/folios/${folio.id}/payments`, { body: { method, amountMinor: minor, reference: reference.trim() || undefined, idempotencyKey: keyRef.current } }),
     onSuccess: () => { void refresh(); onClose(); },
     onError: (e) => { if (e instanceof ApiError && e.status !== 0) keyRef.current = newKey(); },
   });
   return (
-    <Drawer open onOpenChange={(o) => !o && onClose()} title="Collect payment" description={folio.balanceMinor < 0 ? `Credit ${money(-folio.balanceMinor, folio.currency)}` : `Balance due ${money(folio.balanceMinor, folio.currency)}`} width="max-w-md" footer={<FooterButtons onClose={onClose} formId="payment" label="Record payment" loading={mutation.isPending} disabled={!minor} />}>
+    <Drawer open onOpenChange={(o) => !o && onClose()} title="Collect payment" description={description} width="max-w-md" footer={<FooterButtons onClose={onClose} formId="payment" label="Record payment" loading={mutation.isPending} disabled={!minor || tooLarge || (extraMinor > 0 && !keepCredit)} />}>
       <form id="payment" className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
         {mutation.isError && <Notice tone="error" title="Payment not recorded" action={mutation.error instanceof ApiError && mutation.error.code === 'shift_required' ? <Link className="text-sm font-medium underline" href="/finance/cash-desk">Open shift</Link> : undefined}>{errorMessage(mutation.error)}</Notice>}
-        <Field label="Amount (₹)" required error={amount && minor === null ? 'Enter an amount like 2500 or 2500.50' : undefined}>{(p) => <Input {...p} inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />}</Field>
+        {includesUncharged && owedMinor > 0 && <p className="text-xs text-muted">This includes nights that are not charged yet.</p>}
+        <Field label="Amount (₹)" required error={amount && minor === null ? 'Enter an amount like 2500 or 2500.50' : tooLarge ? `One payment can be at most ${money(MAX_PAYMENT_MINOR, folio.currency)}. Record larger amounts in parts.` : undefined}>{(p) => <Input {...p} inputMode="decimal" autoFocus value={amount} onChange={(e) => { setAmount(e.target.value); setKeepCredit(false); }} />}</Field>
+        {extraMinor > 0 && (
+          <Notice tone="warning" title={`${money(extraMinor, folio.currency)} more than the guest owes`}>
+            The extra stays on the bill as credit until it is used or refunded.
+            <label className="mt-2 flex items-center gap-2 font-medium"><input type="checkbox" checked={keepCredit} onChange={(e) => setKeepCredit(e.target.checked)} /> Keep the extra {money(extraMinor, folio.currency)} as credit</label>
+          </Notice>
+        )}
         <Field label="Method">
           {(p) => (
             <Select {...p} value={method} onChange={(e) => setMethod(e.target.value)}>

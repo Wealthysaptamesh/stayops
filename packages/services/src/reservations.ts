@@ -512,11 +512,17 @@ async function allocateWithFallback(tx: Tx, ctx: Ctx, propertyId: string, produc
   return allocate(tx, ctx, { propertyId, product, from, to, owner, preferredRoomId: free[0]?.taken === 0 ? preferred : undefined });
 }
 
+/**
+ * Cases about where a stay sleeps. Cancelling the stay or giving it rooms answers them. A payment to refund or a channel
+ * message that was never applied is not answered by anything that happens to the booking, so a person closes those.
+ */
+const ROOM_CASES = ['oversale', 'fragmentation', 'amendment_conflict'] as const;
+
 export async function closeOpenExceptions(tx: Tx, ctx: Ctx, reservationId: string, resolution: string): Promise<void> {
   await tx
     .update(schema.allocationExceptions)
     .set({ status: 'resolved', resolution, resolvedBy: ctx.actor, resolvedAt: ctx.clock.now() })
-    .where(and(eq(schema.allocationExceptions.reservationId, reservationId), eq(schema.allocationExceptions.status, 'open')));
+    .where(and(eq(schema.allocationExceptions.reservationId, reservationId), eq(schema.allocationExceptions.status, 'open'), inArray(schema.allocationExceptions.kind, [...ROOM_CASES])));
 }
 
 /** Releases only this reservation's claims. Blocks and other bookings on the same rooms are untouched. */

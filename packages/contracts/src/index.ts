@@ -11,6 +11,13 @@ const localDate = z.string().refine(isLocalDate, 'Use a date in YYYY-MM-DD forma
 const uuid = z.uuid();
 const minor = z.number().int('Use whole paise');
 const positiveMinor = minor.positive('Must be more than zero');
+
+/**
+ * The most one payment, refund or cash movement may be: ₹1 crore. A 10 to 100 room hotel does not take more in one
+ * go, and a typing slip of a few extra digits must not reach the ledger. Larger sums are recorded in parts.
+ */
+export const MAX_PAYMENT_MINOR = 1_00_00_000_00;
+const paymentMinor = positiveMinor.max(MAX_PAYMENT_MINOR, `One payment can be at most ₹${(MAX_PAYMENT_MINOR / 100).toLocaleString('en-IN')}. Record larger amounts in parts.`);
 const nonEmpty = z.string().trim().min(1, 'This is required');
 const idempotencyKey = z.string().min(8).max(200);
 
@@ -83,7 +90,7 @@ export const checkOutSchema = z.object({
 
 export const collectPaymentSchema = z.object({
   method: z.enum(PAYMENT_METHODS),
-  amountMinor: positiveMinor,
+  amountMinor: paymentMinor,
   reference: z.string().trim().max(120).optional(),
   idempotencyKey,
 });
@@ -94,11 +101,11 @@ export const addonSchema = z.object({
   serviceDate: localDate,
   category: z.string().trim().max(50).optional(),
 });
-export const refundSchema = z.object({ amountMinor: positiveMinor, reason: nonEmpty.max(500) });
+export const refundSchema = z.object({ amountMinor: paymentMinor, reason: nonEmpty.max(500) });
 export const refundDecisionSchema = z.object({ outcome: z.enum(['completed', 'failed']), providerRef: z.string().max(120).optional(), error: z.string().max(500).optional() });
 
 export const openShiftSchema = z.object({ openingFloatMinor: minor.nonnegative() });
-export const cashDropSchema = z.object({ amountMinor: positiveMinor, note: z.string().max(300).optional(), kind: z.enum(['drop', 'payout']).optional() });
+export const cashDropSchema = z.object({ amountMinor: paymentMinor, note: z.string().max(300).optional(), kind: z.enum(['drop', 'payout']).optional() });
 export const closeShiftSchema = z.object({ countedMinor: minor.nonnegative() });
 export const reviewShiftSchema = z.object({ note: z.string().max(500) });
 

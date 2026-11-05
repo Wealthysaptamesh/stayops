@@ -9,7 +9,7 @@ import { lockFolio, recordPaymentTx } from '../folio';
 import { releaseClaims } from '../inventory/allocator';
 import { createHoldTx, releaseHold } from '../inventory/holds';
 import { ACCOUNTS, postJournal } from '../ledger';
-import { openException } from '../distribution';
+import { bookedReservations, openException } from '../distribution';
 import { emit, audit, rowsOf } from '../support';
 import { createReservationTx } from '../reservations';
 import type { PricedNight } from '../quotes';
@@ -141,10 +141,10 @@ async function confirmFromPayment(tx: Tx, ctx: Ctx, intent: typeof schema.paymen
   const idempotencyKey = `payment:${event.providerPaymentId}`;
 
   // A lapsed attempt can still be paid after its retry was. That is real money, but the quote has already bought its stay.
-  const [alreadyBought] = await tx.select({ id: schema.paymentIntents.id }).from(schema.paymentIntents).where(and(eq(schema.paymentIntents.quoteId, quote.id), eq(schema.paymentIntents.status, 'captured'), ne(schema.paymentIntents.id, intent.id)));
+  const [alreadyBought] = await tx.select({ id: schema.paymentIntents.id, reservationId: schema.paymentIntents.reservationId }).from(schema.paymentIntents).where(and(eq(schema.paymentIntents.quoteId, quote.id), eq(schema.paymentIntents.status, 'captured'), ne(schema.paymentIntents.id, intent.id)));
   if (alreadyBought) {
     if (holdLive) await releaseHoldTx(tx, ctx, hold);
-    return strandPayment(tx, ctx, intent, event, businessDate, { reason: 'This price was already paid for under another order' });
+    return strandPayment(tx, ctx, intent, event, businessDate, { reason: 'This price was already paid for under another order', cause: 'already_bought', booked: await bookedStay(tx, alreadyBought.reservationId) });
   }
 
   // With no live hold, try to take the room again at the agreed price. Either way the attempt is isolated: the money
@@ -170,7 +170,9 @@ async function confirmFromPayment(tx: Tx, ctx: Ctx, intent: typeof schema.paymen
   } catch (err) {
     if (!(err instanceof DomainError)) throw err;
     if (holdLive) await releaseHoldTx(tx, ctx, hold);
-    return strandPayment(tx, ctx, intent, event, businessDate, { reason: isInventoryConflict(err) ? 'Paid after the room hold expired and no room remained' : `Paid but the stay could not be confirmed: ${err.message}` });
+    return isInventoryConflict(err)
+      ? strandPayment(tx, ctx, intent, event, businessDate, { reason: 'Paid after the room hold expired and no room remained', cause: 'no_room' })
+      : strandPayment(tx, ctx, intent, event, businessDate, { reason: `Paid but the stay could not be confirmed: ${err.message}`, cause: 'not_confirmed' });
   }
 
   const folio = await lockFolio(tx, created.folioId);
@@ -185,8 +187,26 @@ async function releaseHoldTx(tx: Tx, ctx: Ctx, hold: typeof schema.inventoryHold
   await emit(tx, ctx, { propertyId: hold.propertyId, type: 'inventory.changed', aggregateId: hold.id, payload: { from: hold.fromDate, to: hold.toDate, productId: hold.productId } });
 }
 
-/** Money without a room. Recorded honestly, surfaced to staff and queued for refund; the guest is not told they are booked. */
-async function strandPayment(tx: Tx, ctx: Ctx, intent: typeof schema.paymentIntents.$inferSelect, event: PaymentEvent, businessDate: string, opts: { reason: string; keepIntentStatus?: boolean }): Promise<PaymentOutcome> {
+/**
+ * Why money could not go on a stay. Only `no_room` and `not_confirmed` leave the guest without a booking. The other two
+ * are extra payments from a guest who is booked, and staff must not tell that guest otherwise.
+ */
+export type StrandedPaymentCause = 'no_room' | 'not_confirmed' | 'second_payment' | 'already_bought';
+
+/** Only a stay that still stands counts. A cancelled or no-show booking leaves the guest without one. */
+async function bookedStay(tx: Tx, reservationId: string | null | undefined): Promise<{ id: string; code: string; status: string } | undefined> {
+  if (!reservationId) return undefined;
+  const [stay] = (await bookedReservations(tx, [{ detail: { bookedReservationId: reservationId } }])).values();
+  return stay?.live ? { id: stay.id, code: stay.code, status: stay.status } : undefined;
+}
+
+/**
+ * Money that cannot go on a stay. Recorded honestly, surfaced to staff and queued for refund. The exception names the
+ * booking when the guest has one, with its status at that moment, so the record still says what was true when the money
+ * arrived after the booking changes. It is kept in the detail rather than as the exception's reservation: the case is
+ * about the money, and nothing that happens to the booking closes it.
+ */
+async function strandPayment(tx: Tx, ctx: Ctx, intent: typeof schema.paymentIntents.$inferSelect, event: PaymentEvent, businessDate: string, opts: { reason: string; cause: StrandedPaymentCause; booked?: { id: string; code: string; status: string }; keepIntentStatus?: boolean }): Promise<PaymentOutcome> {
   const paymentId = randomUUID();
   const journal = await postJournal(tx, ctx, {
     propertyId: intent.propertyId,
@@ -219,7 +239,7 @@ async function strandPayment(tx: Tx, ctx: Ctx, intent: typeof schema.paymentInte
   });
   await tx.insert(schema.refunds).values({ tenantId: ctx.tenantId, propertyId: intent.propertyId, paymentId, amountMinor: event.amountMinor, reason: opts.reason, approvedBy: 'system:payment-recovery' });
   if (!opts.keepIntentStatus) await tx.update(schema.paymentIntents).set({ status: 'paid_unallocated' }).where(eq(schema.paymentIntents.id, intent.id));
-  await openException(tx, ctx, { propertyId: intent.propertyId, paymentIntentId: intent.id, kind: 'paid_unallocated', detail: { amountMinor: event.amountMinor, providerPaymentId: event.providerPaymentId, guest: (intent.guestDraft as { fullName?: string }).fullName, reason: opts.reason } });
+  await openException(tx, ctx, { propertyId: intent.propertyId, paymentIntentId: intent.id, kind: 'paid_unallocated', detail: { amountMinor: event.amountMinor, providerPaymentId: event.providerPaymentId, guest: (intent.guestDraft as { fullName?: string }).fullName, reason: opts.reason, cause: opts.cause, bookedReservationId: opts.booked?.id, bookedReservationCode: opts.booked?.code, bookedReservationStatus: opts.booked?.status } });
   return { outcome: 'paid_unallocated' };
 }
 
@@ -248,7 +268,7 @@ export async function handlePaymentEvent(ctx: Ctx, event: PaymentEvent): Promise
     // A replay names a payment we already hold. A new payment ID on a paid order is real money and must be kept.
     if (event.type === 'payment.captured' && ['captured', 'paid_unallocated', 'refund_pending', 'refunded'].includes(intent.status)) {
       const [seen] = await tx.select({ id: schema.payments.id }).from(schema.payments).where(and(eq(schema.payments.paymentIntentId, intent.id), eq(schema.payments.providerPaymentId, event.providerPaymentId)));
-      if (!seen) return strandPayment(tx, ctx, intent, event, businessDate, { reason: 'A second payment arrived for an order that was already paid', keepIntentStatus: true });
+      if (!seen) return strandPayment(tx, ctx, intent, event, businessDate, { reason: 'A second payment arrived for an order that was already paid', cause: 'second_payment', booked: intent.status === 'captured' ? await bookedStay(tx, intent.reservationId) : undefined, keepIntentStatus: true });
     }
     if (intent.status === 'captured') {
       const [r] = intent.reservationId ? await tx.select({ code: schema.reservations.code }).from(schema.reservations).where(eq(schema.reservations.id, intent.reservationId)) : [];

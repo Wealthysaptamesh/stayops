@@ -321,6 +321,78 @@ export async function ingestChannelEvent(ctx: Ctx, input: ChannelEventInput): Pr
   return processChannelEvent(ctx, received.eventId);
 }
 
+/** The booking a kept payment belongs to, as it stands now. `live` is false once the stay is cancelled or a no-show. */
+export interface BookedReservation {
+  id: string;
+  code: string;
+  status: string;
+  live: boolean;
+}
+
+const ENDED_STATUSES = ['cancelled', 'no_show'];
+
+/**
+ * What a case is about. It is fixed by what was recorded when the case opened, so a later change to the booking cannot
+ * rename it. An extra payment from a booked guest stays an extra payment after that booking is cancelled.
+ */
+export type ExceptionCase = 'oversale' | 'fragmentation' | 'amendment_conflict' | 'intake_failed' | 'paid_no_room' | 'extra_payment' | 'payment_to_refund';
+
+export interface ExceptionSummary {
+  case: ExceptionCase;
+  /** What happened, from the record. */
+  title: string;
+  /** Where the booking stands now, shown beside the record rather than over it. */
+  now: string;
+}
+
+const CASE_TITLES: Record<ExceptionCase, string> = {
+  oversale: 'Booking with no room available',
+  fragmentation: 'No single room for the whole stay',
+  amendment_conflict: 'Channel change could not be applied',
+  intake_failed: 'Channel message could not be applied',
+  paid_no_room: 'Payment received with no room',
+  extra_payment: 'Extra payment to refund',
+  payment_to_refund: 'Payment to refund',
+};
+
+/** A booked guest's stay as it stands now. Only a booking that was live when the money arrived is ever named here. */
+const BOOKED_NOW: Record<string, string> = {
+  held: 'is booked and paid',
+  confirmed: 'is booked and paid',
+  checked_in: 'is in house and paid',
+  checked_out: 'has checked out',
+  cancelled: 'was cancelled after this payment',
+  no_show: 'was marked no-show after this payment',
+};
+
+const ENDED_WORDS: Record<string, string> = { cancelled: 'cancelled', no_show: 'a no-show' };
+
+/** One reading of a case for every screen. See {@link ExceptionCase}. */
+export function describeException(e: { kind: string; detail: unknown }, reservation: { code: string | null; status: string | null }, booked: BookedReservation | null): ExceptionSummary {
+  const d = (e.detail ?? {}) as { cause?: string; reason?: string; bookedReservationId?: string; bookedReservationCode?: string };
+  if (e.kind === 'paid_unallocated') {
+    if (d.bookedReservationId) {
+      const code = booked?.code ?? d.bookedReservationCode ?? 'The booking';
+      return { case: 'extra_payment', title: CASE_TITLES.extra_payment, now: `${code} ${BOOKED_NOW[booked?.status ?? ''] ?? 'was booked when this was paid'}. Refund the extra payment` };
+    }
+    // Cases recorded before causes existed are named by their reason. Any other has no booking to speak of.
+    if (d.cause === 'no_room' || d.cause === 'not_confirmed' || /^Paid (after|but)/.test(d.reason ?? '')) return { case: 'paid_no_room', title: CASE_TITLES.paid_no_room, now: 'A guest has paid and needs a refund or a room' };
+    return { case: 'payment_to_refund', title: CASE_TITLES.payment_to_refund, now: 'A refund has been requested for this payment' };
+  }
+  const kind = e.kind as ExceptionCase;
+  const ended = ENDED_WORDS[reservation.status ?? ''];
+  const now = reservation.code ? `Reservation ${reservation.code}${ended ? ` (now ${ended})` : ''} needs a decision` : 'A channel message needs a decision';
+  return { case: kind, title: CASE_TITLES[kind] ?? 'Allocation decision needed', now };
+}
+
+/** Looks the bookings up afresh, because a stay can be cancelled after its exception was recorded. */
+export async function bookedReservations(tx: Tx, exceptions: Array<{ detail: unknown }>): Promise<Map<string, BookedReservation>> {
+  const ids = [...new Set(exceptions.map((e) => (e.detail as { bookedReservationId?: string } | null)?.bookedReservationId).filter((id): id is string => Boolean(id)))];
+  if (!ids.length) return new Map();
+  const rows = await tx.select({ id: schema.reservations.id, code: schema.reservations.code, status: schema.reservations.status }).from(schema.reservations).where(inArray(schema.reservations.id, ids));
+  return new Map(rows.map((r) => [r.id, { ...r, live: !ENDED_STATUSES.includes(r.status) }]));
+}
+
 export interface ExceptionView {
   id: string;
   kind: string;
@@ -329,8 +401,14 @@ export interface ExceptionView {
   reservationCode: string | null;
   guestName: string | null;
   itemId: string | null;
+  /** The reservation's status now. The case's own record of what happened is in `detail` and does not follow it. */
+  reservationStatus: string | null;
   paymentIntentId: string | null;
   detail: Record<string, unknown>;
+  /** For money kept without a room: the booking the guest holds, read now rather than when the money arrived. */
+  bookedReservation: BookedReservation | null;
+  /** The reading every screen shows, so the Today board and this list cannot disagree. */
+  summary: ExceptionSummary;
   resolution: string | null;
   createdAt: Date;
 }
@@ -338,13 +416,17 @@ export interface ExceptionView {
 export async function listExceptions(ctx: Ctx, input: { propertyId: string; status?: 'open' | 'resolved' }): Promise<ExceptionView[]> {
   return withTenant(ctx.db, ctx.tenantId, async (tx) => {
     const rows = await tx
-      .select({ e: schema.allocationExceptions, code: schema.reservations.code, guestName: schema.guests.fullName })
+      .select({ e: schema.allocationExceptions, code: schema.reservations.code, reservationStatus: schema.reservations.status, guestName: schema.guests.fullName })
       .from(schema.allocationExceptions)
       .leftJoin(schema.reservations, eq(schema.reservations.id, schema.allocationExceptions.reservationId))
       .leftJoin(schema.guests, eq(schema.guests.id, schema.reservations.guestId))
       .where(and(eq(schema.allocationExceptions.propertyId, input.propertyId), input.status ? eq(schema.allocationExceptions.status, input.status) : undefined))
       .orderBy(desc(schema.allocationExceptions.createdAt));
-    return rows.map(({ e, code, guestName }) => ({ id: e.id, kind: e.kind, status: e.status, reservationId: e.reservationId, reservationCode: code, guestName, itemId: e.itemId, paymentIntentId: e.paymentIntentId, detail: e.detail as Record<string, unknown>, resolution: e.resolution, createdAt: e.createdAt }));
+    const booked = await bookedReservations(tx, rows.map(({ e }) => e));
+    return rows.map(({ e, code, reservationStatus, guestName }) => {
+      const bookedReservation = booked.get((e.detail as { bookedReservationId?: string }).bookedReservationId ?? '') ?? null;
+      return { id: e.id, kind: e.kind, status: e.status, reservationId: e.reservationId, reservationCode: code, reservationStatus, guestName, itemId: e.itemId, paymentIntentId: e.paymentIntentId, detail: e.detail as Record<string, unknown>, bookedReservation, summary: describeException(e, { code, status: reservationStatus }, bookedReservation), resolution: e.resolution, createdAt: e.createdAt };
+    });
   });
 }
 
