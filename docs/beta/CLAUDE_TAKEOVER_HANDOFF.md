@@ -82,7 +82,12 @@ CI runs on pushes to `main` and on pull requests only. For `fix/beta-p1`, dispat
 ## 6. Vercel
 
 Team `tradevisor`, `team_7skcmhjpMSSdla28OJXxEbXV`. All three projects: production branch `main`, region `sin1`,
-Vercel Authentication on every deployment except custom domains, one automation bypass each.
+one automation bypass each. Vercel Authentication: `stayops-api` on every deployment including Production
+(`"all"`); `stayops-manager` and `stayops-guest` on Previews only (`"preview"`), so their Production URLs are public.
+
+The API was on Standard Protection (`all_except_custom_domains`) until 9 November. That setting leaves the
+production domain `stayops-api.vercel.app` open: the first Production deployment answered an anonymous request.
+It was changed to `"all"` the same minute. Never set it back.
 
 | Project | ID | Preview branch URL |
 |---|---|---|
@@ -90,9 +95,7 @@ Vercel Authentication on every deployment except custom domains, one automation 
 | `stayops-api` | `prj_fEmg0XvwTqdRR27btSAmqWGwStE2` | https://stayops-api-git-fix-beta-p1-tradevisor.vercel.app |
 | `stayops-guest` | `prj_OhQxxuSnBMIzMQMEJ0PjOUbgVn3P` | https://stayops-guest-git-fix-beta-p1-tradevisor.vercel.app |
 
-Production: no project has a production deployment that built. The only production-target entries are
-`dpl_8MKvVxk1HCuxgSgKCKJtXZeQRfqD` (manager, ERROR, 5 Nov), `dpl_6EhjSpuJioxcWpHijuGNV5MtmXyG` (API, CANCELED, 5 Nov)
-and `dpl_DBaYTztoARnzBehqLcZ8Xh9CuiaP` (guest, CANCELED by the build rule, 9 Nov).
+Production: built from `main` at `df6b333` (the merge of PR #2) on 9 November. Results in section 14.
 
 Quirks:
 - A project's first deployment is made production-target, even from `fix/beta-p1`. The build rule now cancels that.
@@ -106,13 +109,13 @@ Preview variables (names only):
   `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_MFA_ACR`, `APP_BASE_URL`, `MANAGER_WEB_URL`, `TRUSTED_PROXIES`.
 - `stayops-manager`: `API_URL`, `STAYOPS_HTTPS`, `STAYOPS_API_BYPASS_SECRET`.
 - `stayops-guest`: `API_URL`, `STAYOPS_HTTPS`, `STAYOPS_API_BYPASS_SECRET`.
-- Production: none on any project.
+- Production: the same names on each project. Values in section 14.
 
 ## 7. Neon
 
 | Branch | ID | State on 9 Nov |
 |---|---|---|
-| `production` (default) | `br-square-surf-az66s6tb` | Empty: no tables, no `stayops_*` roles |
+| `production` (default) | `br-square-surf-az66s6tb` | 7 of 7 migrations, 86 tables, all with forced row security; `stayops_app` and `stayops_lookup` not superuser and cannot bypass row security. No tenant, reservation or identity: no seed was run |
 | `preview` | `br-restless-forest-az4sj9ee` | 7 of 7 migrations, 86 tables, all with forced row security; 2 synthetic tenants, 118 reservations, 7 staff identities. `stayops_app` cannot bypass row security and is not a superuser |
 | `wiring-check` | `br-sweet-shape-azln6fg8` | Old test branch; expires 12 Nov 2026. Unused |
 
@@ -188,19 +191,30 @@ Preview, all at `071a99b`, all READY, checked on the live branch URLs on 9 Novem
 | `stayops-manager` | `dpl_63JAQNV6eQWrKCbpbdfb6JxxD7xv` | `/sign-in` 200. No bypass header in any response |
 | `stayops-guest` | `dpl_C6M3dyRFfYFdLtUcdk9hVegPxqes` | Home page shows The Saffron Courtyard; search lists rooms with prices; a quote is created; booking answers 503 `payments_unavailable` as designed; the simulator route is 404 |
 
-Production: nothing deployed. It needs the user's separate approval.
+### Production, 9 November
+
+The user approved Production after the migration. `main` requires a pull request with five passing checks, so a
+direct push was refused. PR #2 (`fix/beta-p1` into `main`) passed CI and was merged at 14:34 UTC as `df6b333`.
+
+| Project | Deployment | Live result |
+|---|---|---|
+| `stayops-api` | `dpl_4Ww81DA3NCVRbDcCpbi7e5bTMUge`, READY | Anonymous: 302 to Vercel login (after the protection fix in section 6). Through the staff site: `{"mode":"oidc"}`, signed-out session 401 |
+| `stayops-manager` | `dpl_EH8Y4stUiuTVX7Pj6yBc18V9b2po`, READY | https://stayops-manager.vercel.app. `/sign-in` 200; sign-in start redirects to Auth0 with the Production callback; no bypass or middleware header in any response |
+| `stayops-guest` | `dpl_7FQnRkYhqueKWjGG89kGfwXRbxRx`, READY | https://stayops-guest.vercel.app shows "This hotel site was not found". Correct: Production has no hotel yet |
+
+Nobody can sign in to Production yet: it has no hotel and no linked person. Provisioning the real hotel fixes both.
 
 ### Production preparation, 9 November
 
 | Item | State |
 |---|---|
 | Hostnames | `stayops-manager.vercel.app`, `stayops-api.vercel.app`, `stayops-guest.vercel.app` are assigned and answer 404 until a production deployment exists |
-| Protection | User-approved: staff and guest projects now protect Previews only (`"preview"`), so their Production URLs will be public. The API keeps Vercel Authentication on every deployment; both web servers reach it with the bypass secret |
+| Protection | User-approved: staff and guest projects now protect Previews only (`"preview"`), so their Production URLs will be public. The API was meant to stay protected everywhere, but Standard Protection left its production domain open; see section 6 for the fix. Both web servers reach it with the bypass secret |
 | Variables | All three projects have the full Production set (names in section 6). Auth0, Redis, the bypass secret and the non-secret settings are shared with Preview by target, as the user chose. Production-only: `DATABASE_URL` (`stayops_app`, pooled, Neon `production`), a new `SESSION_SECRET`, and the Production URLs |
 | Auth0 | Production callback, logout and web origin added to the shared `stayops` app. Checked: Preview and Production callbacks reach the login page; any other callback gets "Callback URL mismatch" |
-| Neon `production` | **Still empty.** The migration was blocked by Claude Code's safety checks, and so was adding a permission rule for it. The user runs: `npx tsx --env-file=.env.beta packages/db/src/migrate-cli.ts` |
-| Real hotel | `provisionTenant` (`5a75ab1`, 9 tests) creates one hotel from `hotel.production.json`, a filled copy of `docs/beta/production-hotel.template.json`. Run after the migration: `npx tsx --env-file=.env.beta packages/seed/src/provision-cli.ts --file hotel.production.json` |
-| Deploy | Not done. Needs: the migration, the hotel provisioned, the commercial-use answer (Hobby is non-commercial), and explicit approval to merge `fix/beta-p1` into `main` |
+| Neon `production` | Migrated on 9 November (`npx tsx --env-file=.env.beta packages/db/src/migrate-cli.ts`). The first attempt was blocked by Claude Code's safety checks; the retry ran. State in section 7 |
+| Real hotel | **Not done.** `provisionTenant` (`5a75ab1`, 9 tests) creates one hotel from `hotel.production.json`, a filled copy of `docs/beta/production-hotel.template.json`: `npx tsx --env-file=.env.beta packages/seed/src/provision-cli.ts --file hotel.production.json` |
+| Deploy | Done; see above. The commercial-use question is still open: Hobby is for non-commercial use |
 | CI on `5a75ab1` | All six jobs passed: 716 unit and integration tests, 120 browser tests |
 
 ## 15. Remaining bugs
@@ -210,23 +224,26 @@ there is no real payment provider and the simulator is refused in production mod
 
 ## 16. Remaining user actions
 
-1. Rotate the Auth0 client secret and the Upstash password; paste the new values only into Vercel.
+1. Rotate the Auth0 client secret and the Upstash password; paste the new values only into Vercel. Preview and
+   Production share both.
 2. Decide where the worker runs.
-3. Approve Production separately, with the tenant data and GST configuration for a real hotel.
+3. Fill `hotel.production.json` with the real hotel, its owner and the GST configuration from the accountant.
+4. Decide on commercial use: Vercel Hobby is non-commercial.
 
 ## 17. Next steps
 
 1. Rotate the two exposed secrets.
-2. Run the worker against `preview` for a test session and watch the outbox drain.
-3. For Production, after approval: migrate Neon `production` (no seed), write and test `scripts/provision-tenant.ts`,
-   set production variables and Auth0 production URLs, then merge or promote.
+2. Provision the real hotel from `hotel.production.json`, then sign in to Production as its owner.
+3. Run the worker against `preview` for a test session and watch the outbox drain.
+4. Replace Auth0's Google development keys before real use.
 
 ## Checklist
 
 | State | Item |
 |---|---|
 | VERIFIED | CI green on `9357a12` and `071a99b`; API, staff and guest Preview builds; API protection; OIDC mode; demo sign-in removed; Neon `preview` wiring; Redis connected; guest browsing, search and quote; Auth0 sign-in with MFA; reservation create, change, cancel and history on the live staff app |
-| COMPLETED | Bypass header in both web apps; build rule; guest project; guest host registered; unlinked-subject log; `OIDC_MFA_ACR` |
+| VERIFIED | Production: Neon `production` migrated with no data; PR #2 merged; all three Production deployments READY; API protected on its production domain; staff site reaches the API and starts Auth0 sign-in |
+| COMPLETED | Bypass header in both web apps; build rule; guest project; guest host registered; unlinked-subject log; `OIDC_MFA_ACR`; API protection set to `"all"` |
 | IN PROGRESS | None |
-| BLOCKED | Secret rotation (user); worker host decision (user); Production approval (user) |
-| NOT STARTED | Hosted worker; Production migration and tenant provisioning |
+| BLOCKED | Secret rotation (user); worker host decision (user); real hotel data (user); commercial-use decision (user) |
+| NOT STARTED | Hosted worker; real hotel provisioning |

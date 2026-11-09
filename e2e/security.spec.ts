@@ -129,6 +129,19 @@ test.describe('sessions in the browser', () => {
     expect(replay.status()).toBe(401);
   });
 
+  test('a signed-out visitor to a staff page is taken to sign in', async ({ page }) => {
+    for (const path of ['/', '/today', '/staff']) {
+      await page.goto(`${staff}${path}`);
+      await expect(page).toHaveURL(`${staff}/sign-in`);
+    }
+  });
+
+  test('a staff page with an ended session takes the person to sign in', async ({ page, context }) => {
+    await context.addCookies([{ name: 'stayops_session', value: 'ended-session', url: staff }]);
+    await page.goto(`${staff}/today`);
+    await expect(page).toHaveURL(`${staff}/sign-in`);
+  });
+
   test('the development picker says what it is', async ({ page }) => {
     await page.goto(`${staff}/sign-in`);
     await expect(page.getByText('Development sign-in')).toBeVisible();
