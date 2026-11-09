@@ -95,6 +95,33 @@ jobs:
             exit 1
           fi
 
+  production:
+    name: Production install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Create secrets for this run only
+        run: |
+          npm run secrets:init
+          node scripts/ci/check-env.mjs
+      - name: Start Postgres and Redis on this runner
+        run: npm run infra:up
+      - name: Migrate the disposable database
+        run: npm run db:migrate
+      - name: Reinstall with production dependencies only
+        run: npm ci --omit=dev
+      - name: Start the API and worker as production would
+        run: bash scripts/ci/production-smoke.sh
+
   e2e:
     name: Browser tests
     runs-on: ubuntu-24.04

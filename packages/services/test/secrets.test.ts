@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { assertUsableConnectionUrl, assertUsableSecret } from '../src/secrets';
+import { assertUsableConnectionUrl, assertUsableSecret, poolSizeFrom, redisConnectionFrom } from '../src/secrets';
 
 const strong = 'k3Jx9qPz7Lw2Vb8Nf5Tg1Rc4Hd6Ys0Ma';
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -55,5 +55,29 @@ describe('connection URLs at startup', () => {
     } catch (err) {
       expect((err as Error).message).not.toContain(strong);
     }
+  });
+});
+
+describe('Redis addresses', () => {
+  it('connects to a rediss:// address over TLS, with its user name', () => {
+    expect(redisConnectionFrom(`rediss://default:${strong}@cache.example.com:6380`)).toEqual({ host: 'cache.example.com', port: 6380, username: 'default', password: strong, tls: {} });
+  });
+
+  it('keeps a plain redis:// address without TLS', () => {
+    expect(redisConnectionFrom(`redis://:${strong}@localhost:63790`)).toEqual({ host: 'localhost', port: 63790, password: strong });
+  });
+});
+
+describe('database pool size', () => {
+  it('uses the fallback when unset', () => {
+    expect(poolSizeFrom(undefined, 20)).toBe(20);
+  });
+
+  it('takes a whole number from 1 to 100', () => {
+    expect(poolSizeFrom('3', 20)).toBe(3);
+  });
+
+  it.each(['0', '-1', '1.5', 'many', '101'])('refuses %s', (value) => {
+    expect(() => poolSizeFrom(value, 20)).toThrow(/DATABASE_POOL_MAX must be a whole number from 1 to 100/);
   });
 });

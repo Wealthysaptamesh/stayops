@@ -21,11 +21,13 @@
     "db:reset": "tsx --env-file=.env packages/db/src/reset-cli.ts",
     "db:seed": "tsx --env-file=.env packages/seed/src/seed-cli.ts",
     "db:restore-drill": "tsx --env-file=.env packages/db/src/restore-drill-cli.ts",
+    "neon:env": "tsx packages/db/src/neon-env-cli.ts",
     "dev:api": "npm run dev -w @stayops/api",
     "dev:worker": "npm run dev -w @stayops/worker",
     "dev:web": "npm run dev -w @stayops/manager-web",
     "dev:hotel": "npm run dev -w @stayops/hotel-web",
     "dev": "concurrently -n api,worker,web,hotel -c green,yellow,cyan,magenta \"npm:dev:api\" \"npm:dev:worker\" \"npm:dev:web\" \"npm:dev:hotel\"",
+    "build": "npm run build --workspaces --if-present",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
@@ -54,5 +56,9 @@
         }
       }
     }
+  },
+  "dependencies": {
+    "@neon/config": "^1.11.3",
+    "@neon/env": "^1.6.15"
   }
 }

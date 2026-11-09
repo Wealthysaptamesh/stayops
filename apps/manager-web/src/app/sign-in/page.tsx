@@ -17,8 +17,13 @@ const REFUSALS: Record<string, string> = {
 /** The API decides, and its answer is checked here at request time rather than built into the page. */
 async function signInMode(): Promise<string> {
   const forwardedFor = (await headers()).get('x-forwarded-for');
+  const requestHeaders: Record<string, string> = {};
+  if (forwardedFor) requestHeaders['X-Forwarded-For'] = forwardedFor;
+  if (process.env.STAYOPS_API_BYPASS_SECRET) {
+    requestHeaders['x-vercel-protection-bypass'] = process.env.STAYOPS_API_BYPASS_SECRET;
+  }
   try {
-    const res = await fetch(`${API_URL}/v1/auth/config`, { cache: 'no-store', headers: forwardedFor ? { 'X-Forwarded-For': forwardedFor } : {} });
+    const res = await fetch(`${API_URL}/v1/auth/config`, { cache: 'no-store', headers: requestHeaders });
     if (!res.ok) return 'unavailable';
     return ((await res.json()) as { mode: string }).mode;
   } catch {

@@ -140,7 +140,11 @@ export class OidcController {
       return this.refuse(res, 'failed');
     }
     const identity = await findIdentity(this.config.db, login.subject);
-    if (!identity) return this.refuse(res, 'not_linked');
+    if (!identity) {
+      // The provider's opaque subject is what scripts/link-identity.ts needs. Nothing else about the person is logged.
+      console.warn(`Sign-in refused, not linked to any hotel: ${login.subject}`);
+      return this.refuse(res, 'not_linked');
+    }
     const [membership] = await listMemberships(this.config.db, identity.userId);
     if (!membership) return this.refuse(res, 'no_access');
     const grants = await loadGrants(this.config.db, membership.tenantId, membership.membershipId);

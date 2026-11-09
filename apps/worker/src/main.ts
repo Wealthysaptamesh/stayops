@@ -1,11 +1,11 @@
 import { SimulatedChannelAdapter, type ChannelAdapter } from '@stayops/adapters';
 import { connect, safeErrorLog } from '@stayops/db';
 import { FixedClock, systemClock } from '@stayops/domain';
-import { assertUsableConnectionUrl, redisConnectionFrom } from '@stayops/services';
+import { assertUsableConnectionUrl, poolSizeFrom, redisConnectionFrom } from '@stayops/services';
 import { Queue, Worker } from 'bullmq';
 import { runCycle } from './cycle';
 
-const { db } = await connect(assertUsableConnectionUrl('DATABASE_URL', process.env.DATABASE_URL), 5);
+const { db } = await connect(assertUsableConnectionUrl('DATABASE_URL', process.env.DATABASE_URL), poolSizeFrom(process.env.DATABASE_POOL_MAX, 5));
 const clock = process.env.STAYOPS_FIXED_NOW ? new FixedClock(new Date(process.env.STAYOPS_FIXED_NOW)) : systemClock;
 const connection = { ...redisConnectionFrom(assertUsableConnectionUrl('REDIS_URL', process.env.REDIS_URL)), maxRetriesPerRequest: null };
 

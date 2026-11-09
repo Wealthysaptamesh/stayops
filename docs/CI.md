@@ -7,6 +7,7 @@
 | TypeScript, ESLint and audit | `npm ci`, `npm run typecheck`, `npm run lint`, and `npm audit --omit=dev --audit-level=high` |
 | Unit and integration tests | Postgres and Redis from `docker-compose.yml`, then `npm test`. It creates, migrates and seeds its own `stayops_test` database, and runs the restore drill and the row security tests under a plain owner |
 | Production builds | Both web apps with `STAYOPS_HTTPS=true`, then a check that no demo account reached a browser file |
+| Production install | Migrates a disposable database, reinstalls with `npm ci --omit=dev`, then starts the API and worker with `start:production` and settings in the environment. Checks OIDC sign-in mode, no account picker, no payment simulator, and HSTS. The identity provider's address is a reserved name and is never contacted |
 | Browser tests | Postgres and Redis, `db:reset` and `db:seed`, the API, worker and both web apps in development mode, then Playwright on Chromium, desktop and phone. The API and worker use Redis here |
 | Secret scan | gitleaks 8.30.1, checked against its published checksum, over every commit |
 

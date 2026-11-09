@@ -1,0 +1,47 @@
+{
+  "tenantName": "REPLACE_ME: the hotel business name",
+  "property": {
+    "name": "REPLACE_ME: the hotel name guests see",
+    "legalName": "REPLACE_ME: the registered legal name",
+    "address": "REPLACE_ME: the full street address",
+    "businessDate": "REPLACE_ME: first trading date, YYYY-MM-DD",
+    "timezone": "Asia/Kolkata",
+    "currency": "INR"
+  },
+  "taxRules": [
+    {
+      "category": "room",
+      "label": "REPLACE_ME: rule name, as approved by the accountant",
+      "effectiveFrom": "REPLACE_ME: YYYY-MM-DD",
+      "inclusive": false,
+      "maxRateMinor": "REPLACE_ME: upper nightly rate in paise for this slab, or delete this line",
+      "components": [
+        { "code": "CGST", "rateBp": "REPLACE_ME: basis points, from the accountant" },
+        { "code": "SGST", "rateBp": "REPLACE_ME: basis points, from the accountant" }
+      ]
+    }
+  ],
+  "roomTypes": [
+    {
+      "code": "REPLACE_ME: short code, for example STD",
+      "name": "REPLACE_ME: room type name",
+      "description": "REPLACE_ME: one line guests see",
+      "rooms": ["REPLACE_ME: room number"],
+      "baseOccupancy": 2,
+      "maxOccupancy": 3,
+      "rateMinor": "REPLACE_ME: starting nightly rate in paise"
+    }
+  ],
+  "rateDays": 365,
+  "owner": {
+    "email": "REPLACE_ME: the owner's email",
+    "displayName": "REPLACE_ME: the owner's name",
+    "issuer": "REPLACE_ME: exactly the API's OIDC_ISSUER, with its trailing slash",
+    "subject": "REPLACE_ME: the owner's user ID at the identity provider"
+  },
+  "site": {
+    "slug": "REPLACE_ME: short name for the website",
+    "host": "REPLACE_ME: the guest site host name",
+    "content": { "heading": "REPLACE_ME: the hotel name" }
+  }
+}

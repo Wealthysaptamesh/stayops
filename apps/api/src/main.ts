@@ -8,7 +8,7 @@ import { RedisRateLimiter } from './rate-limit';
 
 const env = loadApiEnvironment(process.env);
 
-const { db } = await connect(env.databaseUrl, 20);
+const { db } = await connect(env.databaseUrl, env.databasePoolMax);
 // A fixed clock exists for labelled demonstrations and browser tests only.
 const clock = !env.production && process.env.STAYOPS_FIXED_NOW ? new FixedClock(new Date(process.env.STAYOPS_FIXED_NOW)) : systemClock;
 const rateLimiter = env.redisUrl ? new RedisRateLimiter(new Redis({ ...redisConnectionFrom(env.redisUrl), maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: false })) : undefined;

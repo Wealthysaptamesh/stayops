@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { upstreamHeaders } from '../../../../lib/upstream';
 
 const API_URL = process.env.API_URL ?? 'http://localhost:4000';
 
@@ -14,7 +15,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   try {
     const res = await fetch(`${API_URL}/v1/public/${path.join('/')}${search}`, {
       method: request.method,
-      headers: { 'Content-Type': 'application/json', 'X-Site-Host': host, ...(forwardedFor ? { 'X-Forwarded-For': forwardedFor } : {}) },
+      headers: { 'Content-Type': 'application/json', ...upstreamHeaders(host, forwardedFor) },
       body: request.method === 'GET' ? undefined : await request.text(),
       cache: 'no-store',
     });

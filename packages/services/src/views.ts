@@ -3,7 +3,7 @@ import { addDays, diffDays, type RoomCondition } from '@stayops/domain';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { invalid, notFound } from './errors';
-import { getConnectionHealth, type ConnectionHealth } from './distribution';
+import { bookedReservations, describeException, getConnectionHealth, type ConnectionHealth } from './distribution';
 import { loadProperty } from './property';
 import { rowsOf } from './support';
 
@@ -122,22 +122,20 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
 
     const attention: AttentionItem[] = [];
     const exceptions = await tx
-      .select({ e: schema.allocationExceptions, code: schema.reservations.code })
+      .select({ e: schema.allocationExceptions, code: schema.reservations.code, status: schema.reservations.status })
       .from(schema.allocationExceptions)
       .leftJoin(schema.reservations, eq(schema.reservations.id, schema.allocationExceptions.reservationId))
       .where(and(eq(schema.allocationExceptions.propertyId, propertyId), eq(schema.allocationExceptions.status, 'open')));
-    const EX_TITLE: Record<string, string> = {
-      oversale: 'Booking with no room available',
-      fragmentation: 'No single room for the whole stay',
-      amendment_conflict: 'Channel change could not be applied',
-      paid_unallocated: 'Payment received with no room',
-    };
-    for (const { e, code } of exceptions) {
+    const stays = await bookedReservations(tx, exceptions.map(({ e }) => e));
+    for (const { e, code, status } of exceptions) {
+      // Read exactly as the exceptions page reads it. An extra payment from a guest still booked is a refund to finish.
+      const stay = stays.get((e.detail as { bookedReservationId?: string }).bookedReservationId ?? '') ?? null;
+      const summary = describeException(e, { code, status }, stay);
       attention.push({
         kind: 'allocation_exception',
-        severity: 'critical',
-        title: EX_TITLE[e.kind] ?? 'Allocation decision needed',
-        detail: code ? `Reservation ${code} needs a decision` : 'A guest has paid and needs a refund or a room',
+        severity: summary.case === 'extra_payment' && stay?.live ? 'urgent' : 'critical',
+        title: summary.title,
+        detail: summary.now,
         href: e.reservationId ? `/reservations/${e.reservationId}` : '/operations/exceptions',
       });
     }

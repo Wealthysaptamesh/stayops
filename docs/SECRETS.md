@@ -18,17 +18,17 @@ The API and worker refuse to start with a missing, short, template or retired va
 
 ## Staging and production
 
-Nothing reads `.env`. Use `npm run start:production -w @stayops/api`, which does not load a file. A secret manager injects these through the environment:
+Nothing reads `.env`. Use `npm run start:production -w @stayops/api` and `npm run start:production -w @stayops/worker`, which load no file and need only production dependencies (`npm ci --omit=dev`). A secret manager injects these through the environment:
 
 | Setting | Notes |
 |---|---|
 | `DATABASE_URL` | The runtime role only. The API refuses a role that is a superuser, can bypass row security or owns tables |
 | `DATABASE_ADMIN_URL`, `STAYOPS_APP_DB_PASSWORD` | Migration job only. Never give these to the API or worker |
-| `REDIS_URL` | Required in production, so rate limits hold across instances |
+| `REDIS_URL` | Required in production, so rate limits hold across instances. Use `rediss://` for a hosted Redis: it connects over TLS with the certificate checked, and keeps any user name in the address |
 | `SESSION_SECRET` | At least 32 random characters. Rotating it ends every session |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_BASE_URL` | From the identity provider. All must use https |
 
-Also required in production: `IDENTITY_PROVIDER=oidc`, `TRUSTED_PROXIES`, and an https `MANAGER_WEB_URL`. `PAYMENT_PROVIDER` stays unset or `none` until a real gateway adapter exists. Set `STAYOPS_HTTPS=true` when building and running the web apps.
+Also required in production: `IDENTITY_PROVIDER=oidc`, `TRUSTED_PROXIES`, and an https `MANAGER_WEB_URL`. Optional: `DATABASE_POOL_MAX` caps each process's database connections, 1 to 100, default 20 for the API and 5 for the worker; lower it for a hosted database with few connections. The API listens on `API_PORT`, or on `PORT` when a container platform sets that instead, with `API_HOST=0.0.0.0`. `PAYMENT_PROVIDER` stays unset or `none` until a real gateway adapter exists. Set `STAYOPS_HTTPS=true` when building and running the web apps.
 
 No secret manager is configured yet, because no staging environment exists. That choice belongs with the hosting decision.
 
