@@ -5,6 +5,19 @@ import { NextResponse, type NextRequest } from 'next/server';
  * because the framework's server rendering and the interface libraries use them. See docs/SECURITY_HEADERS.md.
  */
 export function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith('/api/')) {
+    const bypass = process.env.STAYOPS_API_BYPASS_SECRET;
+    const apiUrl = process.env.API_URL;
+    if (bypass && apiUrl) {
+      const destination = new URL(`/v1${request.nextUrl.pathname.slice(4)}`, apiUrl);
+      destination.search = request.nextUrl.search;
+      const headers = new Headers(request.headers);
+      headers.set('x-vercel-protection-bypass', bypass);
+      return NextResponse.rewrite(destination, { request: { headers } });
+    }
+    return NextResponse.next();
+  }
+
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
   const dev = process.env.NODE_ENV === 'development';
   const policy = [
@@ -29,5 +42,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [{ source: '/((?!api|_next/static|_next/image|favicon.ico).*)', missing: [{ type: 'header', key: 'next-router-prefetch' }, { type: 'header', key: 'purpose', value: 'prefetch' }] }],
+  matcher: [
+    '/api/:path*',
+    { source: '/((?!api|_next/static|_next/image|favicon.ico).*)', missing: [{ type: 'header', key: 'next-router-prefetch' }, { type: 'header', key: 'purpose', value: 'prefetch' }] },
+  ],
 };
