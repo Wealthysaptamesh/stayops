@@ -80,7 +80,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [query.data, selected, setPropertyId]);
 
-  if (query.isPending) {
+  // No session, or one that has ended: the only useful next step is signing in. Replace, so Back does not return here.
+  const signedOut = !query.data && query.error instanceof ApiError && query.error.status === 401;
+  useEffect(() => {
+    if (signedOut) window.location.replace('/sign-in');
+  }, [signedOut]);
+
+  if (query.isPending || signedOut) {
     return (
       <div role="status" className="flex min-h-dvh items-center justify-center text-sm text-muted">
         Opening your hotel…
