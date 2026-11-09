@@ -28,6 +28,8 @@ synthetic data but not a paying hotel.
   - `ef70dbe` docs: add Codex deployment handoff (Claude). Its content is `CODEX_HANDOFF.md`.
   - `9357a12` Keep API preview protected behind server-side bypass (Codex).
   - `071a99b` Let the guest site reach the protected API from its server (Claude).
+  - `ad67264` docs: add Claude takeover handoff (Claude).
+  - `c440385` Log the subject of an unlinked sign-in (Claude). API Preview `dpl_4R4uMjiiKfynyVEVAigbZTdyTK86`.
 - Untracked on purpose: `.agents/`, `.claude/skills/`, `skills-lock.json` (Neon agent skills).
 
 ## 3. Work completed by Codex (9 November, 08:17 to 09:52 UTC)
@@ -101,7 +103,7 @@ Quirks:
 
 Preview variables (names only):
 - `stayops-api`: `PORT`, `DATABASE_URL`, `DATABASE_POOL_MAX`, `REDIS_URL`, `SESSION_SECRET`, `IDENTITY_PROVIDER`,
-  `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_BASE_URL`, `MANAGER_WEB_URL`, `TRUSTED_PROXIES`.
+  `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_MFA_ACR`, `APP_BASE_URL`, `MANAGER_WEB_URL`, `TRUSTED_PROXIES`.
 - `stayops-manager`: `API_URL`, `STAYOPS_HTTPS`, `STAYOPS_API_BYPASS_SECRET`.
 - `stayops-guest`: `API_URL`, `STAYOPS_HTTPS`, `STAYOPS_API_BYPASS_SECRET`.
 - Production: none on any project.
@@ -130,7 +132,13 @@ started cleanly from 09:47 UTC on, and served rate-limited public requests witho
 - Verified: the API's sign-in start redirects to that tenant with the Preview callback URL, PKCE and a nonce, and
   Auth0 answers with its login page, not a callback mismatch. Sign-up is open on the database connection.
   Google sign-in uses Auth0's development keys.
-- Not verified, because nobody has signed in yet: the token exchange, the MFA prompt and the `amr` claim.
+- MFA: one-time password (authenticator app) is the enabled factor; the policy is **Always**.
+- Auth0 skips its MFA prompt when a session already passed MFA, and such tokens carry no MFA claim, so StayOps
+  refused them with `mfa_required`. Fixed by setting `OIDC_MFA_ACR=http://schemas.openid.net/pape/policies/2007/06/multi-factor`
+  on the API Preview: every sign-in now requests MFA, and Auth0 shows its one-time code screen each time.
+- Verified on 9 November: a Google login through Auth0, with MFA, signed in to the live staff app as the synthetic
+  manager. Before linking it was refused as `not_linked`; without MFA proof it was refused as `mfa_required`.
+- The API now logs the subject of a refused, unlinked sign-in (`c440385`), so staff can be linked from the log.
 
 ## 10. Remaining environment variables
 
@@ -140,17 +148,28 @@ started cleanly from 09:47 UTC on, and served rate-limited public requests witho
 
 ## 11. Remaining authentication issues
 
-1. Auth0 has no user. A test person must sign up and enrol MFA.
-2. Their `user_id` (`auth0|…`) must be linked to `demo.manager@example.test` on `preview`:
-   `npx tsx --env-file=.env.beta-preview scripts/link-identity.ts --email demo.manager@example.test --issuer https://dev-ddk8udao3jbbpdus.us.auth0.com/ --subject <user_id>`
-   The script stores `oidc|<issuer>|<sub>`, which is what the API looks up.
-3. Rotate the Auth0 client secret and the Upstash password, then update the two Sensitive variables in Vercel.
+1. Done: the owner's Google login (`google-oauth2|…`) is linked to `demo.manager@example.test` on `preview`.
+   To link someone else, find `Sign-in refused, not linked to any hotel: <subject>` in the API runtime log, then:
+   `npx tsx --env-file=.env.beta-preview scripts/link-identity.ts --email <their StayOps email> --issuer https://dev-ddk8udao3jbbpdus.us.auth0.com/ --subject <the part after the issuer>`
+2. Still open: rotate the Auth0 client secret and the Upstash password, then update the two Sensitive variables in Vercel.
+3. Google sign-in uses Auth0's development keys. Fine for Preview; give it real keys or turn it off before Production.
 
 ## 12. Reservation lifecycle
 
 Covered by CI (703 unit and integration tests, 120 browser tests): creation, modification, cancellation, status
 changes, history that survives cancellation and exception resolution, stranded-payment exceptions, the Today board
-and permissions. Not yet exercised on the live Preview, because that needs a signed-in staff member.
+and permissions.
+
+On the live Preview on 9 November, signed in as the synthetic manager, booking `SO-A7M5P9` (synthetic):
+- created for 12 to 14 Nov with a live price of ₹6,742.40, 12% tax from configuration, room 108 assigned;
+- changed to 12 to 15 Nov: the two kept nights kept their saved price, the new night was priced, and the
+  unpromised room moved to 102 because 108 was not free for the added night;
+- cancelled with a reason: room released, nights marked not charged;
+- history kept all three entries (create, move, cancelled with reason) after a reload.
+
+Also checked live: the Today board, calendar, housekeeping, cash desk, reports, revenue, website settings, channels,
+and the allocation exception for `SO-ZB7MSN`, which shows its real cause. Every API call returned 200. The only
+console errors come from Vercel's Preview toolbar, which the app's content policy blocks.
 
 ## 13. Worker
 
@@ -178,15 +197,13 @@ there is no real payment provider and the simulator is refused in production mod
 
 ## 16. Remaining user actions
 
-1. Sign in to Vercel in the browser used for testing (the Preview sites are behind Vercel Authentication).
-2. Sign up in Auth0 through the staff site, enrol MFA, and send the `auth0|…` user ID.
-3. Rotate the Auth0 client secret and the Upstash password; paste the new values only into Vercel.
-4. Decide where the worker runs.
-5. Approve Production separately, with the tenant data and GST configuration for a real hotel.
+1. Rotate the Auth0 client secret and the Upstash password; paste the new values only into Vercel.
+2. Decide where the worker runs.
+3. Approve Production separately, with the tenant data and GST configuration for a real hotel.
 
 ## 17. Next steps
 
-1. Link the test user, sign in on the live staff site, and walk the reservation lifecycle there.
+1. Rotate the two exposed secrets.
 2. Run the worker against `preview` for a test session and watch the outbox drain.
 3. For Production, after approval: migrate Neon `production` (no seed), write and test `scripts/provision-tenant.ts`,
    set production variables and Auth0 production URLs, then merge or promote.
@@ -195,8 +212,8 @@ there is no real payment provider and the simulator is refused in production mod
 
 | State | Item |
 |---|---|
-| VERIFIED | CI green on `9357a12` and `071a99b`; API, staff and guest Preview builds; API protection; OIDC mode; demo sign-in removed; Neon `preview` wiring; Redis connected; Auth0 accepts the callback; guest browsing, search and quote on the live site |
-| COMPLETED | Bypass header in both web apps; build rule; guest project; guest host registered |
-| IN PROGRESS | Live sign-in and reservation walkthrough |
-| BLOCKED | Auth0 test user and MFA (user); secret rotation (user); Production approval (user) |
+| VERIFIED | CI green on `9357a12` and `071a99b`; API, staff and guest Preview builds; API protection; OIDC mode; demo sign-in removed; Neon `preview` wiring; Redis connected; guest browsing, search and quote; Auth0 sign-in with MFA; reservation create, change, cancel and history on the live staff app |
+| COMPLETED | Bypass header in both web apps; build rule; guest project; guest host registered; unlinked-subject log; `OIDC_MFA_ACR` |
+| IN PROGRESS | None |
+| BLOCKED | Secret rotation (user); worker host decision (user); Production approval (user) |
 | NOT STARTED | Hosted worker; Production migration and tenant provisioning |
