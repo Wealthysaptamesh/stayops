@@ -28,3 +28,6 @@ next-env.d.ts
 # A separate client proposal with quotation and pricing. Not part of this build.
 DIAMOND_LIVING_DELIVERABLES/
 .neon
+
+# A real hotel's provisioning file (docs/beta/production-hotel.template.json) holds business details
+hotel.production.json
