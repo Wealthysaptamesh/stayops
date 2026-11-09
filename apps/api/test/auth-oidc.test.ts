@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import type { Role } from '@stayops/domain';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeTestDb, makeHotel, testAdmin, testDb, type TestHotel } from '../../../test-support/fixtures';
 import { startOidcTestIssuer, type OidcTestIssuer } from '../../../test-support/oidc-test-issuer';
 import { sessionCookieName } from '../src/access';
@@ -75,6 +75,18 @@ describe('signing in with an identity provider', () => {
     const { agent, location } = await signIn({ sub: `stranger-${randomUUID()}` });
     expect(location).toBe(`${APP_BASE}/sign-in?error=not_linked`);
     await agent.get('/v1/auth/session').expect(401);
+  });
+
+  it('records the subject of an unlinked sign-in, so the hotel can link that person', async () => {
+    const sub = `newcomer-${randomUUID()}`;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { location } = await signIn({ sub });
+      expect(location).toBe(`${APP_BASE}/sign-in?error=not_linked`);
+      expect(warn.mock.calls.map((args) => args.join(' ')).join('\n')).toContain(externalSubject(issuer.issuer, sub));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('refuses a linked person whose membership is disabled', async () => {
