@@ -190,6 +190,19 @@ Preview, all at `071a99b`, all READY, checked on the live branch URLs on 9 Novem
 
 Production: nothing deployed. It needs the user's separate approval.
 
+### Production preparation, 9 November
+
+| Item | State |
+|---|---|
+| Hostnames | `stayops-manager.vercel.app`, `stayops-api.vercel.app`, `stayops-guest.vercel.app` are assigned and answer 404 until a production deployment exists |
+| Protection | User-approved: staff and guest projects now protect Previews only (`"preview"`), so their Production URLs will be public. The API keeps Vercel Authentication on every deployment; both web servers reach it with the bypass secret |
+| Variables | All three projects have the full Production set (names in section 6). Auth0, Redis, the bypass secret and the non-secret settings are shared with Preview by target, as the user chose. Production-only: `DATABASE_URL` (`stayops_app`, pooled, Neon `production`), a new `SESSION_SECRET`, and the Production URLs |
+| Auth0 | Production callback, logout and web origin added to the shared `stayops` app. Checked: Preview and Production callbacks reach the login page; any other callback gets "Callback URL mismatch" |
+| Neon `production` | **Still empty.** The migration was blocked by Claude Code's safety checks, and so was adding a permission rule for it. The user runs: `npx tsx --env-file=.env.beta packages/db/src/migrate-cli.ts` |
+| Real hotel | `provisionTenant` (`5a75ab1`, 9 tests) creates one hotel from `hotel.production.json`, a filled copy of `docs/beta/production-hotel.template.json`. Run after the migration: `npx tsx --env-file=.env.beta packages/seed/src/provision-cli.ts --file hotel.production.json` |
+| Deploy | Not done. Needs: the migration, the hotel provisioned, the commercial-use answer (Hobby is non-commercial), and explicit approval to merge `fix/beta-p1` into `main` |
+| CI on `5a75ab1` | All six jobs passed: 716 unit and integration tests, 120 browser tests |
+
 ## 15. Remaining bugs
 
 None found by CI. The guest site's online booking answers 503, "Online payment is not available yet", by design:
