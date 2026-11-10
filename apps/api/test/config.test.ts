@@ -109,3 +109,23 @@ describe('production', () => {
     }
   });
 });
+
+describe('the background-work scheduler', () => {
+  it('is off unless a QStash signing key is set', () => {
+    expect(loadApiEnvironment(production()).scheduledPass).toBeUndefined();
+  });
+
+  it('takes the current and next signing keys, and is called at the staff app address', () => {
+    const env = loadApiEnvironment(production({ QSTASH_CURRENT_SIGNING_KEY: 'sig_current', QSTASH_NEXT_SIGNING_KEY: 'sig_next' }));
+    expect(env.scheduledPass).toEqual({ signingKeys: ['sig_current', 'sig_next'], destinationUrl: 'https://app.example.com/api/internal/cycle' });
+  });
+
+  it('accepts another address, which must use https in production', () => {
+    expect(loadApiEnvironment(production({ QSTASH_CURRENT_SIGNING_KEY: 'sig_current', QSTASH_DESTINATION_URL: 'https://jobs.example.com/api/internal/cycle' })).scheduledPass?.destinationUrl).toBe('https://jobs.example.com/api/internal/cycle');
+    expect(() => loadApiEnvironment(production({ QSTASH_CURRENT_SIGNING_KEY: 'sig_current', QSTASH_DESTINATION_URL: 'http://jobs.example.com/x' }))).toThrow(/https/);
+  });
+
+  it('refuses a next key without a current one', () => {
+    expect(() => loadApiEnvironment(production({ QSTASH_NEXT_SIGNING_KEY: 'sig_next' }))).toThrow(/QSTASH_CURRENT_SIGNING_KEY/);
+  });
+});

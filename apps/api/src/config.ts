@@ -21,6 +21,24 @@ export interface ApiEnvironment {
   rateLimitScale: number;
   holdLimits: { perClient: number; shareOfRooms: number };
   oidc?: OidcSettings;
+  /** Background work run by a signed scheduler (Upstash QStash). Off unless QSTASH_CURRENT_SIGNING_KEY is set. */
+  scheduledPass?: { signingKeys: string[]; destinationUrl: string };
+}
+
+/**
+ * QStash signs each call with the current or the next signing key. It calls the staff app, which forwards to this
+ * protected API, so the address its signature names is APP_BASE_URL/api/internal/cycle unless set otherwise.
+ */
+function scheduledPassSettings(env: NodeJS.ProcessEnv, production: boolean): ApiEnvironment['scheduledPass'] {
+  const current = env.QSTASH_CURRENT_SIGNING_KEY?.trim();
+  const next = env.QSTASH_NEXT_SIGNING_KEY?.trim();
+  if (!current) {
+    if (next) throw new Error('QSTASH_NEXT_SIGNING_KEY is set without QSTASH_CURRENT_SIGNING_KEY');
+    return undefined;
+  }
+  const destinationUrl = env.QSTASH_DESTINATION_URL ?? `${(env.APP_BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/internal/cycle`;
+  if (production && !destinationUrl.startsWith('https://')) throw new Error('QSTASH_DESTINATION_URL must use https in production');
+  return { signingKeys: next ? [current, next] : [current], destinationUrl };
 }
 
 const list = (value: string | undefined) => (value ?? '').split(',').map((v) => v.trim()).filter(Boolean);
@@ -89,5 +107,6 @@ export function loadApiEnvironment(env: NodeJS.ProcessEnv): ApiEnvironment {
     rateLimitScale,
     holdLimits: { perClient: Math.ceil(3 * rateLimitScale), shareOfRooms: Math.min(1, 0.5 * rateLimitScale) },
     oidc: identityProvider === 'oidc' ? oidcSettings(env, production) : undefined,
+    scheduledPass: scheduledPassSettings(env, production),
   };
 }

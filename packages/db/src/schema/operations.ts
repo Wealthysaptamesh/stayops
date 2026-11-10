@@ -136,6 +136,8 @@ export const channelConnections = pgTable(
     simulated: boolean('simulated').notNull().default(true),
     lastSuccessAt: instant('last_success_at'),
     lastError: text('last_error'),
+    /** The provider's own ID for this hotel, such as the Channex property UUID. Null for the simulator. */
+    externalRef: text('external_ref'),
     version: integer('version').notNull().default(1),
     createdAt: createdAt(),
   },

@@ -39,6 +39,7 @@ writing). Domains and DNS are in `DOMAINS.md`.
 | B11 | Medium | Rate-limit values are unproven without traffic | Engineering | Load test at expected peak |
 | B12 | Medium | Guests are not told of desk changes; no outbound messages exist | Engineering | Email or WhatsApp provider, with owner authorization |
 | B13 | Medium | Partial cancellation and split folios are not built | Engineering | Product decision on scope |
+| B14 | Medium | Domain auto-renew is off at GoDaddy; `stayops.co.in` expires 4 November 2027 | Owner | Turn auto-renew on, or renew before expiry |
 
 ## 3. Fixes made and their tests
 
@@ -71,23 +72,26 @@ CI reseeds before its run.
 
 ## 5. Domains and DNS
 
-See `DOMAINS.md`. State on 10 November: the five domains are attached in Vercel and wait for DNS; GoDaddy has not
-been changed; `SHARED_SITE_HOSTS=book.stayops.co.in` is set for the guest project's Production.
+See `DOMAINS.md`. Live on 10 November: `stayops.co.in` and `www` redirect to `app.stayops.co.in` (the staff app),
+`book.stayops.co.in/<hotel>` serves guest sites, `api.stayops.co.in` stays behind Vercel Authentication, and
+`platform.stayops.co.in` is reserved with no record. Sign-in runs on `app.stayops.co.in`; the old
+`stayops-manager.vercel.app` redirects there. The domain registration's auto-renew is off (expires 4 November 2027):
+owner's decision.
 
 ## 6. Production acceptance
 
-Checked live on 10 November against the `vercel.app` Production addresses. The `stayops.co.in` addresses are checked
-after the DNS cutover.
+Checked live on 10 November after PR #4 (`200c816`) and the DNS cutover, on the `stayops.co.in` addresses.
 
 | Check | Result |
 |---|---|
+| `stayops.co.in`, `www` and the old `vercel.app` staff address redirect to `app.stayops.co.in` | Pass |
 | Staff app loads, signed-out visitor sent to sign-in | Pass |
-| Sign-in starts at Auth0 with the Production callback | Pass |
+| Sign-in starts at Auth0 with the `app.stayops.co.in` callback, and Auth0 accepts it | Pass |
 | Staff app reaches the API (`/api/auth/config` 200, session 401 when signed out) | Pass |
-| API refuses an anonymous request | Pass |
-| Security headers and cookie flags | Pass |
-| Guest site with no hotel says so | Pass |
-| A real person signs in and works a reservation | Not possible: no hotel provisioned (B9) |
+| API refuses an anonymous request, on `api.stayops.co.in` and on `vercel.app` | Pass |
+| Security headers, cookie flags and TLS on all five names | Pass |
+| Guest site with no hotel says so, at the bare host and at a hotel path; no demo banner in Production | Pass |
+| A real person signs in and sees a hotel | Pass, on demo data: Production reads the synthetic `preview` database by the owner's choice (`DOMAINS.md`). Sign-in with MFA at `app.stayops.co.in`, today board, calendar, reservations and balances checked live |
 | A guest books and pays online | Not possible: no payment provider (B2) |
 | Background work runs | Fails: no worker host (B3) |
 

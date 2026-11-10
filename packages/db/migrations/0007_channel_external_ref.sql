@@ -1,0 +1,1 @@
+ALTER TABLE "channel_connections" ADD COLUMN "external_ref" text;

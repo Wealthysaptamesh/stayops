@@ -10,11 +10,11 @@ import { loadTaxRules, type PricedNight } from './quotes';
 import { bumpReservation, cancelReservationTx, changeStayTx, closeOpenExceptions, createReservationTx, refreshBookedTotal, repriceScheduled } from './reservations';
 import { audit, emit, rowsOf } from './support';
 
-export async function createConnection(ctx: Ctx, input: { propertyId: string; provider: string; displayName: string; simulated?: boolean }): Promise<{ id: string }> {
+export async function createConnection(ctx: Ctx, input: { propertyId: string; provider: string; displayName: string; simulated?: boolean; externalRef?: string }): Promise<{ id: string }> {
   return withTenant(ctx.db, ctx.tenantId, async (tx) => {
     const [row] = await tx
       .insert(schema.channelConnections)
-      .values({ tenantId: ctx.tenantId, propertyId: input.propertyId, provider: input.provider, displayName: input.displayName, simulated: input.simulated ?? true, state: 'mapping_required' })
+      .values({ tenantId: ctx.tenantId, propertyId: input.propertyId, provider: input.provider, displayName: input.displayName, simulated: input.simulated ?? true, externalRef: input.externalRef ?? null, state: 'mapping_required' })
       .returning({ id: schema.channelConnections.id });
     await audit(tx, ctx, { propertyId: input.propertyId, action: 'channel.connect', entityType: 'channel_connection', entityId: row?.id as string, summary: { provider: input.provider } });
     return { id: row?.id as string };
@@ -97,6 +97,14 @@ export interface ChannelStay {
   children: number;
   guestName: string;
   nightlyMinor: number;
+  /** The price of each night, when the source gives one per night. Every night of the stay must then have one. */
+  nightsMinor?: Record<string, number>;
+  /** The currency the source priced in. A booking in another currency than the hotel's goes to a person. */
+  currency?: string;
+  guestEmail?: string;
+  guestPhone?: string;
+  otaName?: string;
+  otaReservationCode?: string;
 }
 
 export interface ChannelEventInput {
@@ -117,40 +125,45 @@ export interface IngestResult {
 
 /** Durable receipt only. Transport can be acknowledged after this and the event processed asynchronously. */
 export async function receiveChannelEvent(ctx: Ctx, input: ChannelEventInput): Promise<IngestResult> {
-  return withTenant(ctx.db, ctx.tenantId, async (tx) => {
-    const [connection] = await tx.select().from(schema.channelConnections).where(eq(schema.channelConnections.id, input.connectionId));
-    if (!connection) throw notFound('Connection');
-    const [inserted] = await tx
-      .insert(schema.inboundEvents)
-      .values({
-        tenantId: ctx.tenantId,
-        propertyId: connection.propertyId,
-        connectionId: connection.id,
-        eventKey: input.eventKey,
-        externalReservationId: input.externalReservationId,
-        sourceRevision: input.sourceRevision,
-        kind: input.kind,
-        payload: input.stay,
-        receivedAt: ctx.clock.now(),
-      })
-      .onConflictDoNothing()
-      .returning({ id: schema.inboundEvents.id });
-    if (inserted) return { eventId: inserted.id, status: 'received' };
-    const [existing] = await tx
-      .select()
-      .from(schema.inboundEvents)
-      .where(and(eq(schema.inboundEvents.connectionId, connection.id), eq(schema.inboundEvents.eventKey, input.eventKey)));
-    return { eventId: existing?.id as string, status: existing?.status as IngestResult['status'] };
-  });
+  return withTenant(ctx.db, ctx.tenantId, (tx) => receiveChannelEventTx(tx, ctx, input));
 }
 
+export async function receiveChannelEventTx(tx: Tx, ctx: Ctx, input: ChannelEventInput): Promise<IngestResult> {
+  const [connection] = await tx.select().from(schema.channelConnections).where(eq(schema.channelConnections.id, input.connectionId));
+  if (!connection) throw notFound('Connection');
+  const [inserted] = await tx
+    .insert(schema.inboundEvents)
+    .values({
+      tenantId: ctx.tenantId,
+      propertyId: connection.propertyId,
+      connectionId: connection.id,
+      eventKey: input.eventKey,
+      externalReservationId: input.externalReservationId,
+      sourceRevision: input.sourceRevision,
+      kind: input.kind,
+      payload: input.stay,
+      receivedAt: ctx.clock.now(),
+    })
+    .onConflictDoNothing()
+    .returning({ id: schema.inboundEvents.id });
+  if (inserted) return { eventId: inserted.id, status: 'received' };
+  const [existing] = await tx
+    .select()
+    .from(schema.inboundEvents)
+    .where(and(eq(schema.inboundEvents.connectionId, connection.id), eq(schema.inboundEvents.eventKey, input.eventKey)));
+  return { eventId: existing?.id as string, status: existing?.status as IngestResult['status'] };
+}
+
+/** Each night at the price the source sold it for: its own price where the source gives one per night. */
 async function nightsFromSource(tx: Tx, ctx: Ctx, propertyId: string, stay: ChannelStay): Promise<PricedNight[]> {
   const rules = await loadTaxRules(tx, ctx, propertyId);
   return eachNight(stay.checkIn, stay.checkOut).map((stayDate) => {
-    const rule = selectTaxRule(rules, 'room', stayDate, stay.nightlyMinor);
+    const base = stay.nightsMinor ? stay.nightsMinor[stayDate] : stay.nightlyMinor;
+    if (base === undefined || !Number.isSafeInteger(base) || base < 0) throw invalid('night_price_missing', `The source gave no price for the night of ${stayDate}`);
+    const rule = selectTaxRule(rules, 'room', stayDate, base);
     if (!rule) throw invalid('tax_rule_missing', `No tax rule is configured for room charges on ${stayDate}`);
-    const tax = computeTax(stay.nightlyMinor, rule);
-    return { stayDate, baseMinor: stay.nightlyMinor, supplementMinor: 0, netMinor: tax.netMinor, taxMinor: tax.taxMinor, grossMinor: tax.grossMinor, tax };
+    const tax = computeTax(base, rule);
+    return { stayDate, baseMinor: base, supplementMinor: 0, netMinor: tax.netMinor, taxMinor: tax.taxMinor, grossMinor: tax.grossMinor, tax };
   });
 }
 
@@ -226,11 +239,15 @@ async function applyChannelEvent(tx: Tx, ctx: Ctx, event: typeof schema.inboundE
     .from(schema.channelMappings)
     .where(and(eq(schema.channelMappings.connectionId, event.connectionId), eq(schema.channelMappings.externalRoomId, stay.externalRoomId), eq(schema.channelMappings.externalRateId, stay.externalRateId)));
   if (!mapping) return failIntake(`No mapping for room ${stay.externalRoomId}, rate ${stay.externalRateId}`, existing?.id);
+  if (stay.currency) {
+    const [property] = await tx.select({ currency: schema.properties.currency }).from(schema.properties).where(eq(schema.properties.id, event.propertyId));
+    if (stay.currency.toUpperCase() !== property?.currency) return failIntake(`The source priced this booking in ${stay.currency}, but the hotel works in ${property?.currency}`, existing?.id);
+  }
 
   const base = {
     propertyId: event.propertyId,
     source: 'ota' as const,
-    guest: { fullName: stay.guestName },
+    guest: { fullName: stay.guestName, ...(stay.guestEmail ? { email: stay.guestEmail } : {}), ...(stay.guestPhone ? { phone: stay.guestPhone } : {}) },
     payerType: 'ota' as const,
     externalRef: event.externalReservationId,
     connectionId: event.connectionId,
@@ -527,6 +544,16 @@ async function queueAvailabilityTx(tx: Tx, ctx: Ctx, input: { propertyId: string
   }
 }
 
+/** Every rate and all availability for one connection over [from, to): a new connection's first sync, or a daily full one. */
+export async function queueFullSync(ctx: Ctx, input: { connectionId: string; from: string; to: string }): Promise<void> {
+  await withTenant(ctx.db, ctx.tenantId, async (tx) => {
+    const [connection] = await tx.select().from(schema.channelConnections).where(eq(schema.channelConnections.id, input.connectionId));
+    if (!connection) throw notFound('Connection');
+    await enqueue(tx, ctx, connection.propertyId, connection.id, 'rates', `rates:${input.from}:${input.to}`, { from: input.from, to: input.to });
+    await enqueue(tx, ctx, connection.propertyId, connection.id, 'availability', `availability:${input.from}:${input.to}`, { from: input.from, to: input.to });
+  });
+}
+
 export async function queueRates(ctx: Ctx, input: { propertyId: string; from: string; to: string }): Promise<void> {
   await withTenant(ctx.db, ctx.tenantId, (tx) => queueRatesTx(tx, ctx, input));
 }
@@ -659,7 +686,10 @@ async function buildDesired(tx: Tx, ctx: Ctx, connectionId: string, kind: string
   return { availability };
 }
 
-export async function dispatchPublications(ctx: Ctx, propertyId: string, adapterFor: (connection: { id: string; provider: string }) => ChannelAdapter, limit = 25): Promise<number> {
+/** A connection as stored, including the provider's own reference for the hotel (`externalRef`). */
+export type ChannelConnection = typeof schema.channelConnections.$inferSelect;
+
+export async function dispatchPublications(ctx: Ctx, propertyId: string, adapterFor: (connection: ChannelConnection) => ChannelAdapter, limit = 25): Promise<number> {
   let sent = 0;
   for (let i = 0; i < limit; i++) {
     const claim = await withTenant(ctx.db, ctx.tenantId, async (tx) => {
@@ -692,7 +722,8 @@ export async function dispatchPublications(ctx: Ctx, propertyId: string, adapter
 
     await withTenant(ctx.db, ctx.tenantId, async (tx) => {
       const now = ctx.clock.now();
-      const error = result.state === 'failed' || result.state === 'unknown' ? result.error : null;
+      const refused = (result.state === 'accepted' || result.state === 'confirmed') && result.warnings?.length ? `Accepted, but the provider refused: ${result.warnings.join('; ')}` : null;
+      const error = result.state === 'failed' || result.state === 'unknown' ? result.error : refused;
       const attempts = claim.publication.attempts + 1;
       const nextAttemptAt = result.state === 'failed' ? new Date(now.getTime() + BACKOFF_BASE_MS * 2 ** Math.min(attempts, 8) * (0.75 + Math.random() / 2)) : null;
       await tx
@@ -702,7 +733,7 @@ export async function dispatchPublications(ctx: Ctx, propertyId: string, adapter
       const ok = result.state === 'accepted' || result.state === 'confirmed';
       await tx
         .update(schema.channelConnections)
-        .set(ok ? { lastSuccessAt: now, lastError: null, state: 'live' } : { lastError: error, state: 'degraded' })
+        .set(ok ? { lastSuccessAt: now, lastError: refused, state: 'live' } : { lastError: error, state: 'degraded' })
         .where(and(eq(schema.channelConnections.id, claim.connection.id), inArray(schema.channelConnections.state, [...PUBLISHABLE])));
     });
     sent++;

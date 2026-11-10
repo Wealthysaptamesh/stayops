@@ -158,4 +158,39 @@ describe('T14 notifications and escalation', () => {
     expect(escalated).toHaveLength(1);
     expect(escalated[0]).toMatchObject({ recipientRole: 'manager' });
   });
+
+  it('reads a polled provider’s bookings and applies them in the same pass, at most every 30 seconds', async () => {
+    const h = await makeHotel();
+    const c = await createConnection(h.ctx, { propertyId: h.propertyId, provider: 'channex', displayName: 'Channex', simulated: false, externalRef: 'chx-1' });
+    await addChannelMapping(h.ctx, { connectionId: c.id, roomTypeId: h.roomTypes.STD!.id, ratePlanId: h.planId, productId: h.roomTypes.STD!.productId, externalRoomId: 'room-a', externalRateId: 'rate-a' });
+    await activateConnection(h.ctx, c.id);
+    let pulls = 0;
+    const offered = [{ revisionId: `rev-${randomUUID()}`, bookingId: 'b-1', status: 'new' as const, currency: 'INR', otaName: 'Booking.com', otaReservationCode: '1', guest: { name: 'Polled Guest' }, rooms: [{ key: '0', externalRoomId: 'room-a', externalRateId: 'rate-a', checkIn: '2026-11-10', checkOut: '2026-11-11', adults: 1, children: 0, guestName: 'Polled Guest', nightsMinor: { '2026-11-10': 250_000 } }] }];
+    const acked: string[] = [];
+    const polled = {
+      ...new SimulatedChannelAdapter(),
+      provider: 'channex',
+      simulated: false,
+      capabilities: () => new SimulatedChannelAdapter().capabilities(),
+      publishRates: async () => ({ state: 'accepted' as const }),
+      publishAvailability: async () => ({ state: 'accepted' as const }),
+      pullReservations: async () => {
+        pulls++;
+        return offered.filter((r) => !acked.includes(r.revisionId));
+      },
+      acknowledge: async (id: string) => {
+        acked.push(id);
+      },
+    };
+    const run = () => runCycle({ db: h.ctx.db, clock: h.clock, adapterFor: () => polled, onlyTenants: [h.tenantId] });
+    await run();
+    expect(pulls).toBe(1);
+    const booked = await testAdmin().query(`SELECT status FROM reservations WHERE tenant_id = $1 AND external_ref = 'b-1:0'`, [h.tenantId]);
+    expect(booked.rows).toEqual([{ status: 'confirmed' }]);
+    await run();
+    expect(pulls).toBe(1);
+    h.clock.set(new Date(h.clock.now().getTime() + 30_000).toISOString());
+    await run();
+    expect(pulls).toBe(2);
+  });
 });
