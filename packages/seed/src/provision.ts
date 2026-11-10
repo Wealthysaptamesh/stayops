@@ -1,7 +1,8 @@
 /**
  * Creates one real hotel from a file its owner fills in. It is meant for a production database, so it writes no
  * reservation, no guest and no synthetic person, it refuses anything that looks like demo data, and every tax rate
- * comes from the file: none is built in. The owner is linked to the identity provider and can then add their staff.
+ * comes from the file: none is built in. The owner is linked to the identity provider. There is no way yet to add
+ * staff from the app; see docs/production/READINESS.md, blocker B5.
  */
 import { safeErrorMessage, schema, withTenant, type Database } from '@stayops/db';
 import type { Clock } from '@stayops/domain';

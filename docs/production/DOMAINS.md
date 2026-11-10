@@ -30,16 +30,19 @@ its site. Shared-host paths and own domains can both point at one site.
 
 ## DNS records at GoDaddy
 
-Record the current zone before changing anything (section "Before"). The Vercel values come from the project's
-domain settings once each domain is added; use those, not the generic ones below, if they differ.
+Record the current zone before changing anything (section "Before"). Values are the ones Vercel recommended for
+these domains on 10 November (`/v6/domains/<name>/config`).
 
 | Type | Name | Value | Replaces |
 |---|---|---|---|
-| A | `@` | `76.76.21.21` | GoDaddy parking: `15.197.148.33`, `3.33.130.190` |
-| CNAME | `www` | `cname.vercel-dns.com` | `www` CNAME to `@` |
-| CNAME | `app` | `cname.vercel-dns.com` | nothing |
-| CNAME | `book` | `cname.vercel-dns.com` | nothing |
-| CNAME | `api` | `cname.vercel-dns.com` | nothing |
+| A | `@` | `216.198.79.1` | GoDaddy parking: `15.197.148.33`, `3.33.130.190` |
+| A | `@` | `64.29.17.1` | as above |
+| CNAME | `www` | `202e0e0151471692.vercel-dns-017.com` | `www` CNAME to `@` |
+| CNAME | `app` | `202e0e0151471692.vercel-dns-017.com` | nothing |
+| CNAME | `book` | `44565924a533256a.vercel-dns-017.com` | nothing |
+| CNAME | `api` | `4130fc77b6794d7f.vercel-dns-017.com` | nothing |
+
+Vercel also accepts the older generic values (`76.76.21.21`, `cname.vercel-dns.com`).
 
 No MX or TXT records existed on 10 November, so no mail is affected. If GoDaddy domain forwarding is switched on,
 turn it off, or it overrides the apex record.
