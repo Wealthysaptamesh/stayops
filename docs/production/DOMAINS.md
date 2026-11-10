@@ -1,6 +1,6 @@
 # Domains and DNS: stayops.co.in
 
-Status on 10 November 2026. DNS is hosted at GoDaddy (`ns75.domaincontrol.com`, `ns76.domaincontrol.com`).
+Live since 10 November 2026; see "Cutover" below. DNS is hosted at GoDaddy (`ns75.domaincontrol.com`, `ns76.domaincontrol.com`).
 Vercel team `tradevisor` (Hobby). Nothing here is cleared for commercial use while the team is on Hobby.
 
 ## Target
@@ -64,6 +64,33 @@ turn it off, or it overrides the apex record.
 7. Verify: sign-in reaches Auth0 with the `app` callback, the API answers through the staff app, the API's own domain
    refuses an anonymous request, and `book.stayops.co.in/<hotel>` shows the hotel.
 
+## Cutover, 10 November 2026
+
+Done in the order above, with the owner's approval of each DNS change. GoDaddy asked for a code from the owner's
+app for each save; the owner entered every code.
+
+| Step | Result |
+|---|---|
+| Vercel domains | All five attached; Vercel reports each correctly configured |
+| GoDaddy | `A @` changed from Parked to `216.198.79.1`, second `A @` `64.29.17.1` added, `www` CNAME changed, `app`, `book`, `api` CNAMEs added. Read back from `ns75.domaincontrol.com`: all as intended, `_dmarc` unchanged |
+| Auth0 | `app.stayops.co.in` callback, logout and web origin added; the `vercel.app` and Preview entries kept |
+| API Production | `APP_BASE_URL=https://app.stayops.co.in`; `MANAGER_WEB_URL` lists `app.stayops.co.in` and `stayops-manager.vercel.app`. Redeployed as `dpl_9PMrL941rQbDowyBudKpVvFLWfaz` |
+| Old staff address | `stayops-manager.vercel.app` redirects 308 to `app.stayops.co.in`, path kept |
+
+Checked live afterwards:
+
+| Address | Result |
+|---|---|
+| `https://stayops.co.in/`, `https://www.stayops.co.in/` | 308 to `https://app.stayops.co.in/`, path kept |
+| `https://app.stayops.co.in/today` | Signed out: sent to `/sign-in`. Sign-in goes to Auth0 with callback `https://app.stayops.co.in/api/auth/oidc/callback`, and Auth0 shows its login page (no callback mismatch) |
+| `https://app.stayops.co.in/api/auth/config` | `{"mode":"oidc"}`; signed-out session 401 |
+| `https://api.stayops.co.in/`, `https://stayops-api.vercel.app/` | 302 to Vercel login: protected |
+| `https://book.stayops.co.in/` | "This hotel site was not found": correct, no hotel is provisioned. `/<hotel>/api/public/site` answers `not_found` the same way |
+| TLS | Valid certificates on all five names; HSTS, CSP and frame headers on the staff app |
+
+Rollback points: API Production before the change `dpl_J6bBvxcDw8ZJmA3MsJ1jgLH5hJmu`; staff `dpl_zpHnxuPSTpuNrmtGQWLL4m8n6onE`;
+guest `dpl_HhpvnrAsbkY2iK8cboMMoH97sZNk`.
+
 ## Rollback
 
 - DNS: restore the saved zone. The `vercel.app` addresses keep working throughout, so the apps stay reachable.
@@ -73,4 +100,18 @@ turn it off, or it overrides the apex record.
 
 ## Before
 
-Filled in when the zone is read at GoDaddy.
+The GoDaddy zone as read on 10 November 2026, before any change. Restore exactly this to roll back DNS.
+
+| Type | Name | Data | TTL |
+|---|---|---|---|
+| A | `@` | Parked (GoDaddy parking; resolved to `15.197.148.33`, `3.33.130.190`) | 600 seconds |
+| NS | `@` | `ns75.domaincontrol.com.` | 1 hour |
+| NS | `@` | `ns76.domaincontrol.com.` | 1 hour |
+| CNAME | `www` | `stayops.co.in.` | 1 hour |
+| CNAME | `_domainconnect` | `_domainconnect.gd.domaincontrol.com.` | 1 hour |
+| SOA | `@` | Primary nameserver `ns75.domaincontrol.com.` | 1 hour |
+| TXT | `_dmarc` | `v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:dmarc_rua@onsecureserver.net;` | 1 hour |
+
+No domain forwarding was set. The NS, SOA, `_domainconnect` and `_dmarc` records are left as they are.
+
+The registration expires on 4 November 2027 and auto-renew is off. Turning it on is the owner's decision.
