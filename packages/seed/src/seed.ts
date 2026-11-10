@@ -170,6 +170,8 @@ export async function seedDemo(input: SeedInput): Promise<SeedResult> {
   });
   await s.addSiteDomain(base, { siteId: site.id, host: 'localhost:3001', verified: true });
   await s.addSiteDomain(base, { siteId: site.id, host: 'saffron.localhost:3001', verified: true });
+  // The shared booking host, where every hotel has its own path (apps/hotel-web/src/lib/site-route.ts).
+  await s.addSiteDomain(base, { siteId: site.id, host: 'book.localhost:3001/saffron', verified: true });
   await s.publishSite(base, { siteId: site.id, version: 1 });
 
   const stays: Stay[] = [];
@@ -499,6 +501,7 @@ export async function seedDemo(input: SeedInput): Promise<SeedResult> {
   await s.createReservation(second, { propertyId: secondProperty, source: 'phone', guest: { fullName: 'Second Tenant Guest' }, items: [{ productId: secondConfig.types.STD?.productId as string, ratePlanId: secondConfig.planId, checkIn: today, checkOut: addDays(today, 2), adults: 2, children: 0 }], idempotencyKey: randomUUID() });
   const secondSite = await s.createSite(second, { propertyId: secondProperty, slug: 'neem-tree', merchantRef: 'simulated-merchant-neem', content: { heading: 'Neem Tree Residency', tagline: 'A second synthetic hotel, on its own tenant', about: 'Exists to demonstrate that one hotel can never see another.', primaryColor: '#3B5B7A' } });
   await s.addSiteDomain(second, { siteId: secondSite.id, host: 'neem.localhost:3001', verified: true });
+  await s.addSiteDomain(second, { siteId: secondSite.id, host: 'book.localhost:3001/neem', verified: true });
   await s.publishSite(second, { siteId: secondSite.id, version: 1 });
 
   clock.set(now);

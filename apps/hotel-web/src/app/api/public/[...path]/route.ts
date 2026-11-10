@@ -8,7 +8,8 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   const { path } = await context.params;
   // The API also refuses this. A production build should not even offer the way there.
   if (process.env.NODE_ENV === 'production' && path[0] === 'simulator') return NextResponse.json({ error: { code: 'not_found', message: 'Not found' } }, { status: 404 });
-  const host = request.headers.get('host') ?? '';
+  // The middleware sets this on every request, overwriting anything the browser sent. The host is only a fallback.
+  const host = request.headers.get('x-site-address') ?? request.headers.get('host') ?? '';
   const search = request.nextUrl.search;
   // Without this every guest looks like one client to the API, and one guest's limit becomes everyone's.
   const forwardedFor = request.headers.get('x-forwarded-for');

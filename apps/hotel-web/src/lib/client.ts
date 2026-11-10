@@ -9,10 +9,15 @@ export class PublicError extends Error {
   }
 }
 
+/** The hotel's path prefix the layout rendered into the page, so calls go through this hotel's address. */
+function siteBase(): string {
+  return typeof document === 'undefined' ? '' : (document.documentElement.dataset.siteBase ?? '');
+}
+
 export async function publicApi<T>(path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api/public${path}`, {
+    res = await fetch(`${siteBase()}/api/public${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),

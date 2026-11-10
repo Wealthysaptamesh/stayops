@@ -107,6 +107,57 @@ test.describe('content security policy', () => {
   });
 });
 
+test.describe('many hotels on one booking host', () => {
+  const book = 'http://book.localhost:3001';
+
+  test('each hotel answers at its own path, and the bare host names no hotel', async ({ page }) => {
+    await page.goto(`${book}/saffron`);
+    await expect(page.getByRole('link', { name: 'The Saffron Courtyard' })).toHaveAttribute('href', '/saffron');
+    await page.goto(`${book}/neem`);
+    await expect(page.getByRole('link', { name: 'Neem Tree Residency' })).toHaveAttribute('href', '/neem');
+    await page.goto(`${book}/`);
+    await expect(page.getByRole('heading', { name: 'This hotel site was not found' })).toBeVisible();
+  });
+
+  test('a guest books a whole stay without leaving the hotel’s path', async ({ page }) => {
+    await page.goto(`${book}/saffron/search?checkIn=2027-02-20&checkOut=2027-02-22&adults=2&children=0`);
+    await hydrated(page, 'main ul button');
+    await page.getByRole('button', { name: 'Select room: Courtyard Standard' }).click();
+    await expect(page).toHaveURL(new RegExp(`^${book}/saffron/book/`), { timeout: 30_000 });
+    await hydrated(page, 'main form button[type=submit]');
+    await page.getByLabel('Full name').fill('Path Check Guest');
+    await page.getByLabel('Mobile number').fill('+91 90000 00041');
+    await page.getByLabel('Email').fill('path@example.com');
+    await page.getByRole('button', { name: 'Continue to payment' }).click();
+    await expect(page).toHaveURL(new RegExp(`^${book}/saffron/pay/`), { timeout: 30_000 });
+    await page.getByRole('button', { name: 'Simulate successful payment' }).click();
+    await expect(page).toHaveURL(new RegExp(`^${book}/saffron/confirmation/`), { timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'Your stay is confirmed' })).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('a booking made at one hotel’s path cannot be read at another’s, and a header cannot pick the hotel', async ({ page }) => {
+    // Node cannot resolve *.localhost, the browser can, so these requests go from the page.
+    await page.goto(`${book}/saffron`);
+    const result = await page.evaluate(async () => {
+      const json = (r: Response) => r.json();
+      const search = await fetch('/saffron/api/public/search?checkIn=2027-02-24&checkOut=2027-02-25&adults=2&children=0').then(json);
+      const offer = search.offers[0];
+      const post = (path: string, body: unknown) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(json);
+      const quote = await post('/saffron/api/public/quotes', { productId: offer.productId, ratePlanId: offer.ratePlanId, checkIn: '2027-02-24', checkOut: '2027-02-25', adults: 2, children: 0 });
+      const booking = await post('/saffron/api/public/bookings', { quoteId: quote.id, guest: { fullName: 'Isolation Check Guest', phone: '+91 90000 00042', email: 'isolation@example.com' } });
+      const status = (path: string, headers: Record<string, string> = {}) => fetch(path, { headers }).then((r) => r.status);
+      const spoof = { 'x-site-address': 'book.localhost:3001/saffron', 'x-site-base': '/saffron' };
+      return {
+        own: await status(`/saffron/api/public/bookings/${booking.paymentIntentId}`),
+        other: await status(`/neem/api/public/bookings/${booking.paymentIntentId}`),
+        spoofed: await status(`/neem/api/public/bookings/${booking.paymentIntentId}`, spoof),
+        spoofedSite: (await fetch('/neem/api/public/site', { headers: spoof }).then(json)).hotel.name,
+      };
+    });
+    expect(result).toEqual({ own: 200, other: 404, spoofed: 404, spoofedSite: 'Neem Tree Residency' });
+  });
+});
+
 test.describe('sessions in the browser', () => {
   test('the session cookie cannot be read by scripts', async ({ page, context }) => {
     await signIn(page, 'manager');

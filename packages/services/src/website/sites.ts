@@ -42,7 +42,8 @@ export async function publishSite(ctx: Ctx, input: { siteId: string; version: nu
 
 export async function addSiteDomain(ctx: Ctx, input: { siteId: string; host: string; verified?: boolean }): Promise<{ id: string; verificationToken: string }> {
   const host = input.host.trim().toLowerCase();
-  if (!/^[a-z0-9.-]+(:\d+)?$/.test(host)) throw invalid('invalid_host', 'That does not look like a valid domain');
+  // A hotel's own domain, or one path on a shared booking host (book.stayops.co.in/<hotel>). Nothing looser.
+  if (!/^[a-z0-9.-]+(:\d+)?(\/[a-z0-9-]+)?$/.test(host)) throw invalid('invalid_host', 'That does not look like a valid domain');
   return withTenant(ctx.db, ctx.tenantId, async (tx) => {
     const taken = rowsOf<{ tenant_id: string }>(await tx.execute(sql`SELECT tenant_id FROM app_resolve_site_host(${host})`));
     if (taken.length) throw conflict('host_taken', 'That domain is already in use');

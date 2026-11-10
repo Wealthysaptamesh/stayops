@@ -21,10 +21,19 @@ export interface SitePayload {
   paymentsSimulated: boolean;
 }
 
-/** The API resolves the tenant from this verified host. No tenant identifier ever comes from the browser. */
+/**
+ * The API resolves the tenant from this verified address: the host, or host/<hotel> on a shared booking host. The
+ * middleware sets x-site-address on every request and overwrites anything the browser sent, so no tenant identifier
+ * ever comes from the browser. The host is only a fallback.
+ */
 export async function currentHost(): Promise<string> {
   const h = await headers();
-  return h.get('host') ?? 'localhost:3001';
+  return h.get('x-site-address') ?? h.get('host') ?? 'localhost:3001';
+}
+
+/** This hotel's path prefix: '' on its own domain, '/<hotel>' on a shared booking host. */
+export async function siteBase(): Promise<string> {
+  return (await headers()).get('x-site-base') ?? '';
 }
 
 export async function publicGet<T>(path: string): Promise<{ status: number; data: T | null; error: string | null }> {

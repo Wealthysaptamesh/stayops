@@ -3,10 +3,12 @@
 import { Button } from '@stayops/ui';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useSitePath } from '@/components/site-context';
 import { publicApi, track } from '@/lib/client';
 
 export function SelectRoomButton({ offer, checkIn, checkOut, adults, childCount }: { offer: { productId: string; ratePlanId: string; name: string }; checkIn: string; checkOut: string; adults: number; childCount: number }) {
   const router = useRouter();
+  const to = useSitePath();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,7 +19,7 @@ export function SelectRoomButton({ offer, checkIn, checkOut, adults, childCount 
     setError(null);
     try {
       const quote = await publicApi<{ id: string }>('/quotes', { productId: offer.productId, ratePlanId: offer.ratePlanId, checkIn, checkOut, adults, children: childCount });
-      router.push(`/book/${quote.id}`);
+      router.push(to(`/book/${quote.id}`));
     } catch (e) {
       setError((e as Error).message);
       setPending(false);

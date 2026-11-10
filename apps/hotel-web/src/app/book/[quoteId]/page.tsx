@@ -2,7 +2,8 @@ import type { Metadata } from 'next';
 import { formatMoney } from '@stayops/domain';
 import Link from 'next/link';
 import { GuestForm } from '@/components/guest-form';
-import { publicGet } from '@/lib/server';
+import { publicGet, siteBase } from '@/lib/server';
+import { sitePath } from '@/lib/site-route';
 
 export const metadata: Metadata = { title: 'Your details' };
 
@@ -27,12 +28,13 @@ const display = (date: string) => new Intl.DateTimeFormat('en-IN', { weekday: 's
 export default async function BookPage({ params }: { params: Promise<{ quoteId: string }> }) {
   const { quoteId } = await params;
   const { data: quote, error } = await publicGet<Quote>(`/quotes/${quoteId}`);
+  const base = await siteBase();
   if (!quote) {
     return (
       <main className="mx-auto max-w-lg px-4 py-16 text-center">
         <h1 className="serif text-2xl">This price is no longer available</h1>
         <p className="mt-2 text-sm text-muted">{error}</p>
-        <Link href="/" className="mt-4 inline-block text-sm font-medium text-primary underline">Search again</Link>
+        <Link href={sitePath(base, '/')} className="mt-4 inline-block text-sm font-medium text-primary underline">Search again</Link>
       </main>
     );
   }
@@ -44,7 +46,7 @@ export default async function BookPage({ params }: { params: Promise<{ quoteId: 
           <div className="mt-4 rounded-[var(--radius-card)] border border-line bg-surface p-5">
             <p className="font-medium">This price has expired.</p>
             <p className="mt-1 text-sm text-muted">Prices are held for a short time. Search again for the current price.</p>
-            <Link href={`/search?checkIn=${quote.checkIn}&checkOut=${quote.checkOut}&adults=${quote.adults}&children=${quote.children}`} className="mt-3 inline-block text-sm font-medium text-primary underline">Search again</Link>
+            <Link href={sitePath(base, `/search?checkIn=${quote.checkIn}&checkOut=${quote.checkOut}&adults=${quote.adults}&children=${quote.children}`)} className="mt-3 inline-block text-sm font-medium text-primary underline">Search again</Link>
           </div>
         ) : (
           <GuestForm quoteId={quote.id} />

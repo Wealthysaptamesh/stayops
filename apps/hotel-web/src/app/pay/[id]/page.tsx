@@ -5,6 +5,7 @@ import { Badge, Button, Notice } from '@stayops/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use, useEffect, useState } from 'react';
+import { useSitePath } from '@/components/site-context';
 import { publicApi } from '@/lib/client';
 
 interface Status {
@@ -19,6 +20,7 @@ interface Status {
 export default function PayPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
+  const to = useSitePath();
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<'captured' | 'failed' | null>(null);
@@ -35,7 +37,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     setError(null);
     try {
       await publicApi('/simulator/pay', { paymentIntentId: id, outcome });
-      router.push(`/confirmation/${id}`);
+      router.push(to(`/confirmation/${id}`));
     } catch (e) {
       setError((e as Error).message);
       setPending(null);
@@ -56,7 +58,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         {error && <Notice tone="error" className="mt-3">{error}</Notice>}
         {!status && !error && <p role="status" className="mt-4 text-sm text-muted">Loading…</p>}
         {status && status.state !== 'awaiting_payment' && (
-          <p className="mt-4 text-sm">This booking has moved on. <Link className="font-medium text-primary underline" href={`/confirmation/${id}`}>See its status</Link></p>
+          <p className="mt-4 text-sm">This booking has moved on. <Link className="font-medium text-primary underline" href={to(`/confirmation/${id}`)}>See its status</Link></p>
         )}
         {status?.state === 'awaiting_payment' && (
           <>

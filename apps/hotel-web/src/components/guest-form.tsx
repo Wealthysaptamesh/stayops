@@ -3,10 +3,12 @@
 import { Button, Field, Input, Notice } from '@stayops/ui';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useSitePath } from '@/components/site-context';
 import { publicApi, PublicError, track } from '@/lib/client';
 
 export function GuestForm({ quoteId }: { quoteId: string }) {
   const router = useRouter();
+  const to = useSitePath();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -21,7 +23,7 @@ export function GuestForm({ quoteId }: { quoteId: string }) {
     setError(null);
     try {
       const booking = await publicApi<{ paymentIntentId: string }>('/bookings', { quoteId, guest: { fullName, phone, email } });
-      router.push(`/pay/${booking.paymentIntentId}`);
+      router.push(to(`/pay/${booking.paymentIntentId}`));
     } catch (err) {
       setError(err instanceof PublicError ? err : new PublicError(0, 'error', 'Something went wrong. Please try again.'));
       setPending(false);

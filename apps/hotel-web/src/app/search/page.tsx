@@ -4,7 +4,8 @@ import { formatMoney } from '@stayops/domain';
 import Link from 'next/link';
 import { SearchForm } from '@/components/search-form';
 import { SelectRoomButton } from '@/components/select-room';
-import { getSite, publicGet } from '@/lib/server';
+import { getSite, publicGet, siteBase } from '@/lib/server';
+import { sitePath } from '@/lib/site-route';
 
 export const metadata: Metadata = { title: 'Available rooms' };
 
@@ -30,6 +31,7 @@ const guestCount = (value: string | undefined, min: number, max: number, fallbac
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const params = await searchParams;
   const { data: site } = await getSite();
+  const base = await siteBase();
   if (!site) return null;
   const checkIn = params.checkIn && isLocalDate(params.checkIn) ? params.checkIn : undefined;
   const checkOut = params.checkOut && isLocalDate(params.checkOut) ? params.checkOut : undefined;
@@ -52,7 +54,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
         <div className="mt-4 rounded-[var(--radius-card)] border border-line bg-surface p-6">
           <p className="font-medium">No rooms are available for these dates and guests.</p>
           <p className="mt-1 text-sm text-muted">Try different dates{site.content.phone ? `, or call the hotel on ${site.content.phone}` : ''}.</p>
-          <Link href="/" className="mt-3 inline-block text-sm font-medium text-primary underline">Back to the hotel</Link>
+          <Link href={sitePath(base, '/')} className="mt-3 inline-block text-sm font-medium text-primary underline">Back to the hotel</Link>
         </div>
       )}
       <ul className="mt-4 flex flex-col gap-3">
