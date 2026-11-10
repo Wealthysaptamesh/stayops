@@ -67,8 +67,8 @@ export default function WebsitePage() {
         description="This hotel's direct-booking site. It uses the same rooms and prices as the front desk."
         action={liveHost && <a href={`http://${liveHost}`} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-surface px-4 text-sm font-medium hover:bg-subtle">Open site <ExternalLink aria-hidden className="size-4" /></a>}
       />
-      <Notice tone="warning" title="Staging site with simulated payments">
-        No real guest is charged. Merchant onboarding and custom-domain activation need separate approval before this can take live bookings.
+      <Notice tone="warning" title="Online payment is not live">
+        No guest is charged. A payment provider has to be connected and approved before this site can take bookings online.
       </Notice>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">

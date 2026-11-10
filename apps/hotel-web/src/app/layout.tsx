@@ -3,7 +3,9 @@ import { Inter, Newsreader } from 'next/font/google';
 import Link from 'next/link';
 import type { CSSProperties, ReactNode } from 'react';
 import { ConsentBanner } from '@/components/consent';
-import { getSite } from '@/lib/server';
+import { SiteBaseProvider } from '@/components/site-context';
+import { getSite, siteBase } from '@/lib/server';
+import { sitePath } from '@/lib/site-route';
 import './globals.css';
 
 const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' });
@@ -19,16 +21,18 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const { data, status } = await getSite();
+  const base = await siteBase();
   const brand = data?.content.primaryColor ?? '#174D40';
   return (
-    <html lang="en-IN" className={`${inter.variable} ${serif.variable}`}>
+    <html lang="en-IN" className={`${inter.variable} ${serif.variable}`} data-site-base={base}>
       <body style={{ fontFamily: 'var(--font-inter), var(--font-sans)', '--color-primary': brand, '--color-primary-hover': brand } as CSSProperties}>
         {data ? (
-          <>
-            <p className="bg-brass-tint px-4 py-1.5 text-center text-xs font-medium text-brass-ink">Demonstration site. Synthetic hotel, simulated payments. No stay will be provided and no real money moves.</p>
+          <SiteBaseProvider base={base}>
+            {/* Only a simulated site is a demonstration. A real hotel's site must never say it is one. */}
+            {data.paymentsSimulated && <p className="bg-brass-tint px-4 py-1.5 text-center text-xs font-medium text-brass-ink">Demonstration site. Synthetic hotel, simulated payments. No stay will be provided and no real money moves.</p>}
             <header className="border-b border-line bg-surface">
               <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-4">
-                <Link href="/" className="serif text-xl font-medium text-primary">{data.content.heading ?? data.hotel.name}</Link>
+                <Link href={sitePath(base, '/')} className="serif text-xl font-medium text-primary">{data.content.heading ?? data.hotel.name}</Link>
                 {data.content.phone && <a href={`tel:${data.content.phone.replace(/\s/g, '')}`} className="hidden text-sm text-muted hover:text-ink sm:block">{data.content.phone}</a>}
               </div>
             </header>
@@ -41,7 +45,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               </div>
             </footer>
             <ConsentBanner />
-          </>
+          </SiteBaseProvider>
         ) : (
           <main className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-2 px-4 text-center">
             <h1 className="serif text-2xl">{status === 404 ? 'This hotel site was not found' : 'This site is temporarily unavailable'}</h1>

@@ -5,7 +5,7 @@ import { closeTestDb, testAdmin, testDb } from '../../../test-support/fixtures';
 import { resolveSiteHost } from '../../services/src/access';
 import { getToday } from '../../services/src/views';
 import { makeCtx } from '../../services/src/access';
-import type { Database } from '@stayops/db';
+import { schema, withTenant, type Database } from '@stayops/db';
 import { provisionTenant, readProvisionInput, type ProvisionInput } from '../src/provision';
 
 const clock = new FixedClock(new Date('2026-11-20T06:30:00Z'));
@@ -72,6 +72,29 @@ describe('provisioning a real hotel', () => {
     const host = `lakeview-${randomUUID().slice(0, 8)}.example.com`;
     const result = await provisionTenant({ db, admin: testAdmin(), clock }, hotel({ site: { slug: `lakeview-${randomUUID().slice(0, 8)}`, host, content: { heading: 'Lakeview Inn' } } }));
     expect(await resolveSiteHost(db, host)).toMatchObject({ tenantId: result.tenantId, propertyId: result.propertyId });
+  });
+
+  it('puts two hotels on one shared booking host at their own paths, and keeps each to its own data', async () => {
+    const shared = `book-${randomUUID().slice(0, 8)}.example.com`;
+    const a = await provisionTenant({ db, admin: testAdmin(), clock }, hotel({ site: { slug: `alpha-${randomUUID().slice(0, 8)}`, host: `${shared}/alpha`, content: { heading: 'Alpha' } } }));
+    const b = await provisionTenant({ db, admin: testAdmin(), clock }, hotel({ site: { slug: `beta-${randomUUID().slice(0, 8)}`, host: `${shared}/beta`, content: { heading: 'Beta' } } }));
+
+    expect(await resolveSiteHost(db, `${shared}/alpha`)).toMatchObject({ tenantId: a.tenantId, propertyId: a.propertyId });
+    expect(await resolveSiteHost(db, `${shared}/beta`)).toMatchObject({ tenantId: b.tenantId, propertyId: b.propertyId });
+
+    // Under row security, hotel A's context sees only hotel A, and asking for hotel B's property finds nothing.
+    const seen = await withTenant(db, a.tenantId, (tx) => tx.select({ id: schema.properties.id }).from(schema.properties));
+    expect(seen.map((p) => p.id)).toEqual([a.propertyId]);
+    const rooms = await withTenant(db, a.tenantId, (tx) => tx.select({ id: schema.rooms.id }).from(schema.rooms));
+    expect(rooms).toHaveLength(5);
+    await expect(getToday(makeCtx({ db, clock }, a.tenantId, 'user:verify'), b.propertyId)).rejects.toThrow();
+
+    // Each owner belongs to their own hotel only.
+    const grants = await one<{ a: number; b: number }>(
+      `SELECT (SELECT count(*)::int FROM memberships WHERE user_id = $1) AS a, (SELECT count(*)::int FROM memberships WHERE user_id = $2) AS b`,
+      [a.ownerUserId, b.ownerUserId],
+    );
+    expect(grants).toEqual({ a: 1, b: 1 });
   });
 
   it('refuses to provision the same hotel twice, and changes nothing the second time', async () => {

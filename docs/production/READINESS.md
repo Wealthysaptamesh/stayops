@@ -1,0 +1,121 @@
+# StayOps production readiness: 10 November 2026
+
+**Verdict: not ready for commercial production.** The tested core holds up: reservations, inventory, the ledger,
+tenant isolation and sign-in. The blockers are outside the code that CI checks: the hosting plan, online payment, the
+background worker, secret rotation, staff onboarding and observability. A successful Vercel build was not taken as
+evidence of anything in this report; every claim names the check behind it.
+
+Scope: the Production deployment of 9 November (`main` at `c32c938`) and PR #4 (`936d778`, open at the time of
+writing). Domains and DNS are in `DOMAINS.md`.
+
+## 1. Backend audit
+
+| Area | What was checked | Result |
+|---|---|---|
+| Test suites | CI run `42639830304` on `main` at `c32c938` | 716 unit and integration tests in 48 files, 122 browser tests, production builds, secret scan: all passed. With PR #4, 730 unit and integration tests pass locally |
+| Sign-in | Live Production, and `auth-oidc.test.ts` | Auth0 OIDC with MFA required on every sign-in (`OIDC_MFA_ACR`). Sign-in state cookie is `HttpOnly; Secure; SameSite=Lax`. A signed-out visitor goes to `/sign-in`. Simulated identity is refused in production by configuration |
+| API exposure | Anonymous requests to `stayops-api.vercel.app` | 302 to Vercel login. On 9 November it answered anonymously, because Standard Protection leaves production domains open; changed to protect every deployment (`"all"`). The web apps reach it server to server with the bypass secret, which appears in no response |
+| Security headers | Live staff and guest responses | Per-request nonce CSP with `strict-dynamic`, HSTS with subdomains, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies |
+| Database | Read-only check of Neon `production` | 7 of 7 migrations, 86 tables, row security forced on all 86, runtime roles not superuser and unable to bypass row security, no data |
+| Reservations and inventory | Code and `inventory.test.ts` (T01 to T03, T09) | Every room-night claim goes through the allocator; departure is exclusive; last-room and buyout races are safe. An expired hold stops counting at once (availability filters it and the allocator reclaims it), so a missing worker cannot block rooms |
+| Money | `folio.test.ts`, `review-money.test.ts`, ledger triggers | Integer minor units, append-only journals with reversals, balanced trial balance, tax only from configuration |
+| Online payment | Live Production guest API | No provider exists; booking answers 503 `payments_unavailable` by design. The simulator is refused in production |
+| Rate limiting | Configuration | Upstash Redis is configured. Whether Production fell back to memory could not be confirmed: Hobby keeps about an hour of logs and none were returned |
+
+## 2. Blockers
+
+| ID | Severity | Blocker | Owner | What clears it |
+|---|---|---|---|---|
+| B1 | Critical | Vercel Hobby forbids commercial use. The owner chose to stay on Hobby for now | Owner | Upgrade the `tradevisor` team to Pro before the first paying hotel |
+| B2 | Critical | No live payment gateway: guests cannot book online | Owner, then engineering | A gateway contract (for example Razorpay, Cashfree or PayU), merchant onboarding per hotel, an adapter behind `PaymentGatewayAdapter`, and its signed webhooks |
+| B3 | Critical | The worker has no host. Not running: the outbox, group-block expiry, channel intake and publishing, staff notifications and escalation, session pruning | Owner decision | An always-on process (it runs a 3-second cycle), or a scheduled trigger calling `runCycle`. Hobby cron runs once a day, which is not enough |
+| B4 | Critical | The Auth0 client secret and the Upstash password were exposed earlier and are shared by Preview and Production | Owner | Rotate both; paste the new values only into Vercel |
+| B5 | High | Staff cannot be added from the app. No invite screen or API exists; `scripts/link-identity.ts` is the only path | Engineering | A tested invite flow: owner or manager invites by email, the person signs in, a grant is created for one property and role |
+| B6 | High | Auth0 Google sign-in uses Auth0's development keys | Owner | Own Google OAuth client in Auth0 |
+| B7 | High | No observability: about an hour of logs, no log drain, no error alerts, no uptime checks | Owner decision | Pro log drains or an error tracker, and an uptime monitor on `app`, `book` and `api` |
+| B8 | High | Recovery not proven on Neon. The restore drill (T18) ran on local Docker only | Engineering | Run `npm run db:restore-drill` against a Neon branch and record the recovery time |
+| B9 | High | No real hotel provisioned | Owner | Fill `hotel.production.json` with the accountant's GST rules, then run the provisioning command (section 4) |
+| B10 | Medium | Anonymous holds are limited only by the general rate limit | Engineering | A stricter per-visitor hold cap, or a bot check, before public launch |
+| B11 | Medium | Rate-limit values are unproven without traffic | Engineering | Load test at expected peak |
+| B12 | Medium | Guests are not told of desk changes; no outbound messages exist | Engineering | Email or WhatsApp provider, with owner authorization |
+| B13 | Medium | Partial cancellation and split folios are not built | Engineering | Product decision on scope |
+
+## 3. Fixes made and their tests
+
+| Fix | Where | Evidence |
+|---|---|---|
+| The Production API answered anonymously | Vercel project setting, 9 Nov | Anonymous request now 302; staff site still reaches the API |
+| A signed-out visitor saw "Your session could not be loaded" | PR #3, `c32c938`, live | Two browser tests failed first, pass now; checked live on `stayops-manager.vercel.app/today` |
+| Every hotel's guest site said "Demonstration site. Synthetic hotel" | PR #4 | Banner and confirmation note now show only when payments are simulated. Checked on the guest Preview, which runs without simulated payments: no banner. The local simulator still shows it (`mobile.spec.ts`) |
+| The staff ledger called tax rates synthetic, the website page called the site staging | PR #4 | Copy now true in every environment |
+| One URL scheme for many hotels | PR #4 | `book.stayops.co.in/<hotel>`. Tests: 4 address tests, 9 routing and middleware tests, 1 provisioning test, 3 browser tests (whole booking under a path; a booking unreadable from another hotel's path; a spoofed `x-site-address` ignored). All failed first where they test new behaviour. On the guest Preview: `/saffron` renders with links under `/saffron`, search returns 4 offers, a quote is created, the bare host names no hotel |
+
+Local run for PR #4: 730 of 730 unit and integration tests; 31 of 32 security and phone browser tests. The one
+failure is the housekeeper test reading local data left by earlier runs (room 205 already waiting for inspection);
+CI reseeds before its run.
+
+## 4. Hotel provisioning
+
+- Tool: `packages/seed/src/provision-cli.ts`. It refuses synthetic data, placeholders, a file without a room tax rule,
+  duplicate rooms, an existing tenant name or owner, and a non-https issuer.
+- Tests: 10 in `packages/seed/test/provision.test.ts`, including two hotels on one shared host kept apart.
+- Real infrastructure: run on 10 November against the Neon test branch `wiring-check` (non-superuser owner, forced
+  row security; never Production). Two test hotels were provisioned at `book.stayops.co.in/check-alpha` and
+  `/check-beta`; a repeat run was refused with nothing changed. As `stayops_app`: each path resolves to its own
+  tenant; the bare host and an unknown path resolve to nobody; hotel A sees only its own property and 3 rooms, none
+  of hotel B's rooms, and a read of B's property is refused `not_found`; with no tenant context the app sees 0 rows.
+  The branch and this test data expire on 12 November.
+- Production: nothing provisioned. Command, once the owner's file is filled:
+  `npx tsx --env-file=.env.beta packages/seed/src/provision-cli.ts --file hotel.production.json`
+- Correction: `provision.ts` says the owner "can then add their staff". That is not true until B5 is built.
+
+## 5. Domains and DNS
+
+See `DOMAINS.md`. State on 10 November: the five domains are attached in Vercel and wait for DNS; GoDaddy has not
+been changed; `SHARED_SITE_HOSTS=book.stayops.co.in` is set for the guest project's Production.
+
+## 6. Production acceptance
+
+Checked live on 10 November against the `vercel.app` Production addresses. The `stayops.co.in` addresses are checked
+after the DNS cutover.
+
+| Check | Result |
+|---|---|
+| Staff app loads, signed-out visitor sent to sign-in | Pass |
+| Sign-in starts at Auth0 with the Production callback | Pass |
+| Staff app reaches the API (`/api/auth/config` 200, session 401 when signed out) | Pass |
+| API refuses an anonymous request | Pass |
+| Security headers and cookie flags | Pass |
+| Guest site with no hotel says so | Pass |
+| A real person signs in and works a reservation | Not possible: no hotel provisioned (B9) |
+| A guest books and pays online | Not possible: no payment provider (B2) |
+| Background work runs | Fails: no worker host (B3) |
+
+On Preview (synthetic data), the full staff lifecycle was checked live on 9 November: Auth0 sign-in with MFA,
+reservation create, change and cancel, history kept after reload.
+
+## 7. Multi-hotel readiness
+
+| Requirement | State |
+|---|---|
+| One deployment and one database for all hotels | Yes |
+| Tenant isolation | Forced row security on all 86 tables, also under a non-superuser owner (`rls-plain-owner.test.ts`); composite tenant foreign keys; verified on Neon above |
+| A sister hotel in the same tenant | Looks like not found, by rule and test (`api.test.ts`, `p1-routes.test.ts`) |
+| Guest sites for many hotels | `book.stayops.co.in/<hotel>`, or a hotel's own domain (PR #4) |
+| Per-hotel limits | Rate limits count per tenant as well as per client |
+| Provisioning a hotel | Tested tool, operator-run |
+| Staff onboarding | Missing (B5) |
+| Platform administration (`platform.stayops.co.in`) | Not built: no operator console, billing, entitlements, data export or offboarding |
+| Background work for many hotels | Built per tenant and property in `runCycle`, but not running (B3) |
+
+## 8. Channel integration readiness
+
+| Requirement | Exists | Gap |
+|---|---|---|
+| Independent connectors | `ChannelAdapter` per provider with capability flags; the worker picks the adapter by connection. Only the labelled simulator exists | A real adapter per provider, after a provider contract and certification |
+| Credential isolation | Nothing stores provider credentials | A `channel_credentials` table encrypted with a key from the secret manager, write-only through the API, decrypted only in the worker, per connection |
+| Webhook authentication | HMAC over the raw body, bound to the connection in the signature, checked before parsing. One simulator secret; the route exists only where simulators are allowed, so Production has none | A secret per connection, a timestamp with a replay window, and a public ingress: the API sits behind Vercel Authentication, so providers cannot reach it. Proposed: a small public ingress that accepts only `/v1/webhooks/*`, verifies the signature, and forwards with the bypass secret |
+| Retries | Exponential backoff with jitter and a cap; an unknown outcome is never retried blindly; a newer intent supersedes an older one; values are read at send time | Provider-specific limits and 429 handling |
+| Synchronization logs | `channel_publications`, `inbound_events` with status and error, connection health (`last_success_at`, `last_error`) | Per-attempt request and response metadata, and a periodic full reconciliation against the provider |
+| Duplicate reservation prevention | Unique `(tenant, connection, external_ref)`; an advisory lock per external booking; the newer source revision wins regardless of order; duplicate deliveries deduped by event key; failed intake becomes an exception for a person, never lost (T04, T05, T21, T24) | The same OTA booking arriving through two connections (direct and through a channel manager). Rule needed: one source per OTA per property, enforced at connection setup |
+| Running it | Built into the worker cycle | Needs B3 |

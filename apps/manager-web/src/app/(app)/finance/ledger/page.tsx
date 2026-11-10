@@ -19,7 +19,7 @@ export default function LedgerPage() {
     <div className="flex flex-col gap-4">
       <PageHeader title="Ledger" description="An operational double-entry subledger. Posted entries never change; corrections are reversals." />
       <Notice tone="warning" title="Not statutory accounts">
-        Tax rates in this demonstration are synthetic. Exact rules need an accountant's approval before any real use, and this does not file returns.
+        Tax rates come only from this hotel's configuration and need an accountant's approval. This does not file returns.
       </Notice>
       <Card>
         <CardHeader title="Trial balance" action={<Badge tone={balanced ? 'success' : 'danger'}>{balanced ? 'Balanced' : 'Out of balance'}</Badge>} />

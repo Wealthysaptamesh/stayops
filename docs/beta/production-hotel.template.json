@@ -41,7 +41,7 @@
   },
   "site": {
     "slug": "REPLACE_ME: short name for the website",
-    "host": "REPLACE_ME: the guest site host name",
+    "host": "REPLACE_ME: book.stayops.co.in/<short name, lower case>, or the hotel's own domain",
     "content": { "heading": "REPLACE_ME: the hotel name" }
   }
 }

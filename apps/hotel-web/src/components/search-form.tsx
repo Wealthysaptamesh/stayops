@@ -4,10 +4,12 @@ import { addDays } from '@stayops/domain';
 import { Button, Field, Input, Select } from '@stayops/ui';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { useSitePath } from '@/components/site-context';
 import { track } from '@/lib/client';
 
 export function SearchForm({ today, checkIn: initialIn, checkOut: initialOut, adults: initialAdults, childCount: initialChildren }: { today: string; checkIn?: string; checkOut?: string; adults?: number; childCount?: number }) {
   const router = useRouter();
+  const to = useSitePath();
   const [checkIn, setCheckIn] = useState(initialIn ?? addDays(today, 7));
   const [checkOut, setCheckOut] = useState(initialOut ?? addDays(today, 9));
   const [adults, setAdults] = useState(initialAdults ?? 2);
@@ -23,7 +25,7 @@ export function SearchForm({ today, checkIn: initialIn, checkOut: initialOut, ad
         if (invalid) return;
         setPending(true);
         track('search');
-        router.push(`/search?checkIn=${checkIn}&checkOut=${checkOut}&adults=${adults}&children=${children}`);
+        router.push(to(`/search?checkIn=${checkIn}&checkOut=${checkOut}&adults=${adults}&children=${children}`));
       }}
     >
       <Field label="Check-in" required>
