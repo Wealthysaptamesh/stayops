@@ -313,6 +313,17 @@ describe('publications', () => {
     expect(states).toEqual(['accepted', 'confirmed']);
   });
 
+  it('keeps the values a provider refused visible on an update it otherwise accepted', async () => {
+    const h = await makeHotel();
+    await connected(h);
+    await queueRates(h.ctx, { propertyId: h.propertyId, from: '2026-11-10', to: '2026-11-11' });
+    const partial = new SimulatedChannelAdapter({ confirmsApplied: false });
+    partial.publishRates = async () => ({ state: 'accepted', warnings: ['2026-11-10: rate must be greater than 0'] });
+    await dispatchPublications(h.ctx, h.propertyId, () => partial);
+    expect((await listPublications(h.ctx, { propertyId: h.propertyId }))[0]).toMatchObject({ state: 'accepted', lastError: 'Accepted, but the provider refused: 2026-11-10: rate must be greater than 0' });
+    expect((await getConnectionHealth(h.ctx, h.propertyId))[0]).toMatchObject({ state: 'live' });
+  });
+
   it('records a failure with its error, marks the connection degraded and retries only that one', async () => {
     const h = await makeHotel();
     await connected(h);

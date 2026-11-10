@@ -21,6 +21,8 @@ export * from './stay';
 export * from './housekeeping';
 export * from './day-close';
 export * from './distribution';
+export * from './channel-intake';
+export * from './channex-connect';
 export * from './inventory/allocator';
 export * from './inventory/availability';
 export * from './inventory/holds';

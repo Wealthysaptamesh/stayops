@@ -11,18 +11,23 @@ import {
   processOutbox,
   processReceivedChannelEvents,
   pruneAuthSessions,
+  pullChannelBookings,
+  type ChannelConnection,
   requeueDueFailures,
   sweepAllExpiredHolds,
   tenantsWithWork,
 } from '@stayops/services';
 
 const HOUR_MS = 3_600_000;
+/** How often a property's polled providers (Channex) are asked for bookings. Their booking API allows 100 calls a minute per key. */
+const PULL_EVERY_MS = 30_000;
 const lastSessionPrune = new Map<string, number>();
+const lastPull = new Map<string, number>();
 
 export interface CycleDeps {
   db: Database;
   clock: Clock;
-  adapterFor: (connection: { id: string; provider: string }) => ChannelAdapter;
+  adapterFor: (connection: ChannelConnection) => ChannelAdapter;
   onlyTenants?: string[];
 }
 
@@ -68,6 +73,14 @@ export async function runCycle(deps: CycleDeps): Promise<CycleSummary> {
           return 0;
         }
       };
+      const now = deps.clock.now().getTime();
+      if (now - (lastPull.get(property.id) ?? -Infinity) >= PULL_EVERY_MS) {
+        lastPull.set(property.id, now);
+        await step(async () => {
+          const pulled = await pullChannelBookings(ctx, property.id, deps.adapterFor);
+          if (pulled.errors.length) throw new Error(pulled.errors.join('; '));
+        });
+      }
       summary.inbound += await step(() => processReceivedChannelEvents(ctx, property.id));
       await step(() => sweepAllExpiredHolds(ctx, property.id));
       await step(() => expireGroupBlocks(ctx, property.id));

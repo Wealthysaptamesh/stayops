@@ -22,10 +22,40 @@ export interface AvailabilityPush {
   stopSell: boolean;
 }
 
+/** `warnings` lists values the provider refused while it accepted the rest, so they are not lost. */
 export type PublishResult =
-  | { state: 'accepted' | 'confirmed' }
+  | { state: 'accepted' | 'confirmed'; warnings?: string[] }
   | { state: 'failed'; error: string }
   | { state: 'unknown'; error: string };
+
+/** One room of a provider booking, priced night by night in minor units. */
+export interface InboundRoom {
+  /** Stable within the booking across revisions. */
+  key: string;
+  externalRoomId: string;
+  externalRateId: string;
+  checkIn: string;
+  checkOut: string;
+  adults: number;
+  children: number;
+  guestName: string;
+  nightsMinor: Record<string, number>;
+}
+
+/** One revision of a provider booking, as the provider reported it. A newer revision replaces the whole booking. */
+export interface InboundRevision {
+  revisionId: string;
+  bookingId: string;
+  status: 'new' | 'modified' | 'cancelled';
+  currency: string;
+  otaName: string | null;
+  otaReservationCode: string | null;
+  guest: { name: string; email?: string; phone?: string };
+  rooms: InboundRoom[];
+  /** Set when the revision could not be read. It then goes to a person, with `raw` as the provider sent it. */
+  problem?: string;
+  raw?: unknown;
+}
 
 /** One provider's operations. Nothing here pretends a provider can do something it reported it cannot. */
 export interface ChannelAdapter {
@@ -34,6 +64,10 @@ export interface ChannelAdapter {
   capabilities(): ChannelCapabilities;
   publishRates(items: readonly RatePush[]): Promise<PublishResult>;
   publishAvailability(items: readonly AvailabilityPush[]): Promise<PublishResult>;
+  /** Revisions not yet acknowledged, oldest first. Only for a provider that is polled for bookings. */
+  pullReservations?(): Promise<InboundRevision[]>;
+  /** Confirms a revision is stored, so the provider stops offering it. Call only after it is durably received. */
+  acknowledge?(revisionId: string): Promise<void>;
 }
 
 /**
