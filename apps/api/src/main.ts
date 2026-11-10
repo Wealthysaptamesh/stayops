@@ -1,6 +1,6 @@
 import { connect } from '@stayops/db';
 import { FixedClock, systemClock } from '@stayops/domain';
-import { redisConnectionFrom } from '@stayops/services';
+import { channelAdaptersFrom, redisConnectionFrom } from '@stayops/services';
 import { Redis } from 'ioredis';
 import { createApp } from './app';
 import { loadApiEnvironment } from './config';
@@ -28,6 +28,8 @@ const app = await createApp({
   rateLimiter,
   rateLimitScale: env.rateLimitScale,
   holdLimits: env.holdLimits,
+  ...(env.scheduledPass ? { scheduledPass: env.scheduledPass, channelAdapters: channelAdaptersFrom(process.env) } : {}),
 });
+if (env.scheduledPass) console.log('Background work runs when the signed scheduler calls /v1/internal/cycle.');
 await app.listen(env.port, env.host);
 console.log(`StayOps API listening on http://${env.host}:${env.port}`);

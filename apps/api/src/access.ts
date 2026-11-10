@@ -28,6 +28,13 @@ export interface ApiConfig {
   holdLimits?: { perClient: number; shareOfRooms: number };
   /** The deployment is served over HTTPS, so browsers should be told to insist on it. */
   https?: boolean;
+  /**
+   * A scheduler (Upstash QStash) runs background work through POST /v1/internal/cycle. `destinationUrl` is the
+   * public address QStash calls, which its signature names. `onlyTenants` limits a pass, for tests.
+   */
+  scheduledPass?: { signingKeys: string[]; destinationUrl: string; onlyTenants?: string[] };
+  /** Channel connectors for the scheduled pass. Defaults to the simulator only. */
+  channelAdapters?: import('@stayops/services').ChannelAdapters;
 }
 
 export const CONFIG = Symbol('CONFIG');

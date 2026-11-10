@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { AccessGuard, CONFIG, paymentProviderOf, RATE_LIMITER, type ApiConfig } from './access';
 import { AuthController, DevAuthController, OIDC_SERVICE, OidcController } from './auth.controller';
 import { ApiExceptionFilter } from './errors';
+import { InternalController } from './internal.controller';
 import { OidcService } from './oidc';
 import { PropertyController } from './property.controller';
 import { PublicController, SimulatorController, SimulatorWebhooksController } from './public.controller';
@@ -23,7 +24,16 @@ class AppModule {
     return {
       module: AppModule,
       // What is not registered cannot be reached. The account picker and the simulators exist only where they are allowed.
-      controllers: [AuthController, PropertyController, PublicController, ...(config.identityProvider === SIMULATED ? [DevAuthController] : []), ...(oidc ? [OidcController] : []), ...(simulators ? [SimulatorController, SimulatorWebhooksController] : [])],
+      controllers: [
+        AuthController,
+        PropertyController,
+        PublicController,
+        ...(config.identityProvider === SIMULATED ? [DevAuthController] : []),
+        ...(oidc ? [OidcController] : []),
+        ...(simulators ? [SimulatorController, SimulatorWebhooksController] : []),
+        // The scheduled pass exists only where a scheduler's signing keys are configured.
+        ...(config.scheduledPass ? [InternalController] : []),
+      ],
       providers: [
         { provide: CONFIG, useValue: config },
         { provide: OIDC_SERVICE, useValue: oidc },
