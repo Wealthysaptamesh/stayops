@@ -91,6 +91,27 @@ Checked live afterwards:
 Rollback points: API Production before the change `dpl_J6bBvxcDw8ZJmA3MsJ1jgLH5hJmu`; staff `dpl_zpHnxuPSTpuNrmtGQWLL4m8n6onE`;
 guest `dpl_HhpvnrAsbkY2iK8cboMMoH97sZNk`.
 
+## Production shows the demo data (owner's choice, 10 November 2026)
+
+There is no real hotel yet, and the owner wants `stayops.co.in` and `app.stayops.co.in` to show working software.
+So the API's Production `DATABASE_URL` points at the **Neon `preview` branch** (synthetic hotels The Saffron
+Courtyard and Neem Tree Residency), not at `production`. The `production` branch is untouched: migrated, empty.
+
+- The owner's Google sign-in is linked there as manager of The Saffron Courtyard. Checked live: sign-in with MFA at
+  `app.stayops.co.in` opens the today board; calendar, reservations and balances load; every API call after sign-in
+  answered 200.
+- `book.stayops.co.in/saffron` is registered on the preview database and shows that hotel. Online booking still
+  answers "not available": no payment provider.
+- Preview and Production now share one database. A change made in either shows in both.
+- API Production deployment with this setting: `dpl_C8vNNywCwgcxnGqEX9D8r25f2Ym1`.
+
+To switch Production to its own database (when a real hotel is ready):
+
+1. Set the `stayops-api` Production `DATABASE_URL` (Sensitive) to the `stayops_app` pooled address of Neon
+   `production`, the value in the local `.env.beta`.
+2. Redeploy the API Production deployment from `main`.
+3. Provision the real hotel (`READINESS.md`, section 4).
+
 ## Rollback
 
 - DNS: restore the saved zone. The `vercel.app` addresses keep working throughout, so the apps stay reachable.

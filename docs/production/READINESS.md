@@ -91,7 +91,7 @@ Checked live on 10 November after PR #4 (`200c816`) and the DNS cutover, on the 
 | API refuses an anonymous request, on `api.stayops.co.in` and on `vercel.app` | Pass |
 | Security headers, cookie flags and TLS on all five names | Pass |
 | Guest site with no hotel says so, at the bare host and at a hotel path; no demo banner in Production | Pass |
-| A real person signs in and works a reservation | Not possible: no hotel provisioned (B9) |
+| A real person signs in and sees a hotel | Pass, on demo data: Production reads the synthetic `preview` database by the owner's choice (`DOMAINS.md`). Sign-in with MFA at `app.stayops.co.in`, today board, calendar, reservations and balances checked live |
 | A guest books and pays online | Not possible: no payment provider (B2) |
 | Background work runs | Fails: no worker host (B3) |
 
