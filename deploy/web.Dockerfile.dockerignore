@@ -1,0 +1,15 @@
+# Only what the web app images need. Secrets, build output, tests and documents stay out.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!apps/*/package.json
+!apps/manager-web
+!apps/hotel-web
+!packages
+**/node_modules
+**/test
+**/.next
+**/*.tsbuildinfo
+**/.env*
+**/AGENTS.md

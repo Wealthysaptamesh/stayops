@@ -1,9 +1,13 @@
+import path from 'node:path';
 import type { NextConfig } from 'next';
 
 const API_URL = process.env.API_URL ?? 'http://localhost:4000';
 const https = process.env.STAYOPS_HTTPS === 'true';
+// Self-hosted builds (deploy/web.Dockerfile) run as one standalone server. Builds on Vercel leave this unset.
+const standalone = process.env.NEXT_OUTPUT_STANDALONE === 'true';
 
 const config: NextConfig = {
+  ...(standalone ? { output: 'standalone' as const, outputFileTracingRoot: path.resolve(process.cwd(), '../..') } : {}),
   transpilePackages: ['@stayops/ui', '@stayops/domain', '@stayops/contracts'],
   // Same-origin proxy, so the session cookie is never exposed to another origin.
   async rewrites() {
