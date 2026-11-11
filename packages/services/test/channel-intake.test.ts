@@ -78,12 +78,20 @@ async function reservationFor(h: TestHotel, connectionId: string, externalRef: s
     if (!r) return null;
     const [guest] = await tx.select().from(schema.guests).where(eq(schema.guests.id, r.guestId));
     const [item] = await tx.select().from(schema.reservationItems).where(eq(schema.reservationItems.reservationId, r.id));
-    const nights = item ? await tx.select({ date: schema.chargeScheduleLines.serviceDate, base: schema.chargeScheduleLines.baseMinor }).from(schema.chargeScheduleLines).where(and(eq(schema.chargeScheduleLines.itemId, item.id), eq(schema.chargeScheduleLines.status, 'scheduled'))) : [];
-    return { reservation: r, guest, item, nights: nights.map((n) => [String(n.date).slice(0, 10), n.base]).sort() };
+    const nights = item ? await tx.select({ date: schema.chargeScheduleLines.serviceDate, base: schema.chargeScheduleLines.baseMinor, tax: schema.chargeScheduleLines.taxMinor, gross: schema.chargeScheduleLines.grossMinor }).from(schema.chargeScheduleLines).where(and(eq(schema.chargeScheduleLines.itemId, item.id), eq(schema.chargeScheduleLines.status, 'scheduled'))) : [];
+    return { reservation: r, guest, item, nights: nights.map((n) => [String(n.date).slice(0, 10), n.base]).sort(), grossMinor: nights.reduce((sum, n) => sum + n.gross, 0) };
   });
 }
 
 describe('bookings from a polled provider', () => {
+  it('keeps the source total when the channel price includes tax', async () => {
+    const t = await channexHotel();
+    t.provider.offered.push(revision('rev-1', 'new', [room({ nightsMinor: { '2026-11-10': 300_000, '2026-11-11': 300_000 }, pricesIncludeTax: true })]));
+    await t.pull();
+    await t.apply();
+    expect((await reservationFor(t.h, t.connectionId, 'book-1:br-1'))?.grossMinor).toBe(600_000);
+  });
+
   it('stores a new booking before acknowledging it, then books it at the price of each night', async () => {
     const t = await channexHotel();
     t.provider.offered.push(revision('rev-1', 'new'));
@@ -127,6 +135,22 @@ describe('bookings from a polled provider', () => {
     await t.pull();
     await t.apply();
     expect((await reservationFor(t.h, t.connectionId, 'book-1:br-1'))?.reservation).toMatchObject({ status: 'cancelled', sourceRevision: 3 });
+  });
+
+  it('accepts another cancellation after a room was already cancelled', async () => {
+    const t = await channexHotel();
+    t.provider.offered.push(revision('rev-1', 'new'));
+    await t.pull();
+    await t.apply();
+    t.provider.offered.push(revision('rev-2', 'cancelled'));
+    await t.pull();
+    await t.apply();
+    t.provider.offered.push(revision('rev-3', 'cancelled'));
+    await t.pull();
+    await t.apply();
+    expect((await reservationFor(t.h, t.connectionId, 'book-1:br-1'))?.reservation).toMatchObject({ status: 'cancelled', sourceRevision: 3 });
+    const events = await withTenant(t.h.ctx.db, t.h.ctx.tenantId, (tx) => tx.select().from(schema.inboundEvents).where(eq(schema.inboundEvents.connectionId, t.connectionId)));
+    expect(events.every((event) => event.status === 'processed')).toBe(true);
   });
 
   it('books each room of a booking separately, and cancels a room the next revision drops', async () => {

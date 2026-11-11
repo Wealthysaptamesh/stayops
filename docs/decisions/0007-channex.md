@@ -28,7 +28,9 @@ StayOps; StayOps holds one platform API key.
   order, so each room's revision is numbered after the last one stored for it, under the same advisory lock that
   applying takes. A room a later revision leaves out is cancelled. Guest contact details are stored before the
   acknowledgement, because Channex masks them after it (from 16 November 2026).
-- **Prices**: each night keeps the price the channel sold it for (`nightsMinor`). A night with no price, or a booking
+- **Prices**: each night keeps the price the channel sold it for (`nightsMinor`). When every Channex room tax is marked
+  `is_inclusive`, that price is treated as gross and the hotel's tax rule splits it into net and tax. A mixture of
+  inclusive and exclusive room taxes is handed to a person rather than priced by guesswork. A night with no price, or a booking
   in another currency than the hotel's, goes to a person as an exception. A revision that cannot be read at all also
   goes to a person, with its raw data minus card details, and is acknowledged so it cannot block the feed.
 - **Setup**: `connectChannex` creates the Channex property, room types and public rate plans through the API so they
@@ -37,12 +39,26 @@ StayOps; StayOps holds one platform API key.
   priced per room at base occupancy; extra-person supplements are not sent yet. `scripts/channex-connect.ts` runs it
   and refuses Channex's live server without `--live-approved`.
 
-## Open questions, to settle on Channex staging
+## Staging findings, 11 November 2026
 
-- Whether `rooms[].days` amounts include taxes. Channex's examples show inclusive taxes inside the amount. StayOps
-  applies the hotel's own tax rule to each night, so a hotel with exclusive GST rules may need the amounts adjusted.
-- Whether `date_to` is inclusive. Until then, one value per date.
+- On the free staging property `03af519b-10a6-49d0-bcd2-0a5f1cbdd0b9`, four room/rate mappings and a 500-day
+  publication were created. All four mapped rates and availabilities read back exactly for 12 November 2026.
+- Staging `date_to` is inclusive: a one-day availability range for 1 April 2027 changed 1 and 2 April, but not
+  3 April. The baseline was restored and verified. Publication still sends one value per date.
+- A synthetic booking with `rooms[].days` totalling INR 6,000 and `taxes[].is_inclusive: true` arrived through the
+  revision feed. The original code added the hotel's 12% tax again, recording INR 6,720. The revised parser marks
+  that price as tax-inclusive; a modification to INR 6,100 then recorded INR 6,100 gross and INR 653.57 tax.
+- Channex Booking CRS assigned a new `booking_room_id` on modification and cancellation. StayOps treated the
+  modification as a replacement: it cancelled the old room reservation and created a new one. The final cancellation
+  cancelled all room reservations. A redundant cancellation of an already cancelled room initially opened an
+  exception; cancellation is now idempotent, and that synthetic exception was resolved and its event retried as stale.
+  The feed had zero unacknowledged revisions after the check.
+
+## Open questions
+
 - Multi-room bookings without `booking_room_id`: rooms are then keyed by position, which a reorder would confuse.
+- Whether stable room matching across Channex Booking CRS replacements is possible. Current behavior cancels the
+  previous reservation and creates another when the room ID changes, preserving inventory but changing its StayOps ID.
 
 ## Not done
 

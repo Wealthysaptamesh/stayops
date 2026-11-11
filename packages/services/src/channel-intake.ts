@@ -37,6 +37,7 @@ function stayOf(revision: InboundRevision, room: InboundRoom): ChannelStay {
     guestName: room.guestName,
     nightlyMinor: nights[0] ?? 0,
     nightsMinor: room.nightsMinor,
+    ...(room.pricesIncludeTax ? { pricesIncludeTax: true } : {}),
     currency: revision.currency,
     ...(revision.guest.email ? { guestEmail: revision.guest.email } : {}),
     ...(revision.guest.phone ? { guestPhone: revision.guest.phone } : {}),

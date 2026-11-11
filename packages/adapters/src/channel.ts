@@ -40,6 +40,8 @@ export interface InboundRoom {
   children: number;
   guestName: string;
   nightsMinor: Record<string, number>;
+  /** Channex room prices already contain all reported taxes. */
+  pricesIncludeTax?: boolean;
 }
 
 /** One revision of a provider booking, as the provider reported it. A newer revision replaces the whole booking. */

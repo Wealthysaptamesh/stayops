@@ -99,6 +99,8 @@ export interface ChannelStay {
   nightlyMinor: number;
   /** The price of each night, when the source gives one per night. Every night of the stay must then have one. */
   nightsMinor?: Record<string, number>;
+  /** The source nightly price already includes tax; use the hotel's tax rate to split it. */
+  pricesIncludeTax?: boolean;
   /** The currency the source priced in. A booking in another currency than the hotel's goes to a person. */
   currency?: string;
   guestEmail?: string;
@@ -162,7 +164,7 @@ async function nightsFromSource(tx: Tx, ctx: Ctx, propertyId: string, stay: Chan
     if (base === undefined || !Number.isSafeInteger(base) || base < 0) throw invalid('night_price_missing', `The source gave no price for the night of ${stayDate}`);
     const rule = selectTaxRule(rules, 'room', stayDate, base);
     if (!rule) throw invalid('tax_rule_missing', `No tax rule is configured for room charges on ${stayDate}`);
-    const tax = computeTax(base, rule);
+    const tax = computeTax(base, stay.pricesIncludeTax ? { ...rule, inclusive: true } : rule);
     return { stayDate, baseMinor: base, supplementMinor: 0, netMinor: tax.netMinor, taxMinor: tax.taxMinor, grossMinor: tax.grossMinor, tax };
   });
 }
@@ -231,6 +233,7 @@ async function applyChannelEvent(tx: Tx, ctx: Ctx, event: typeof schema.inboundE
       return finish('processed', { reservationId: existing.id });
     }
     await bumpReservation(tx, existing.id, { sourceRevision: event.sourceRevision });
+    if (existing.status === 'cancelled') return finish('processed', { reservationId: existing.id });
     return failIntake(`Source cancelled a reservation that is already ${existing.status}`, existing.id);
   }
 
