@@ -2,6 +2,7 @@
 // API, each mapped to the StayOps room type and plan, and a full sync is queued. Against a stand-in for Channex's API.
 import { ChannexClient } from '@stayops/adapters';
 import { schema, withTenant } from '@stayops/db';
+import { addDays } from '@stayops/domain';
 import { eq } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeTestDb, makeHotel } from '../../../test-support/fixtures';
@@ -58,6 +59,16 @@ describe('connecting a hotel to Channex', () => {
     const h = await makeHotel();
     await connectChannex(h.ctx, { propertyId: h.propertyId, client: fakeChannex().client });
     await expect(connectChannex(h.ctx, { propertyId: h.propertyId, client: fakeChannex().client })).rejects.toMatchObject({ code: 'already_connected' });
+  });
+
+  it('does not send past dates when the hotel business date is behind today', async () => {
+    const h = await makeHotel({ businessDate: '2026-10-29' });
+    const result = await connectChannex(h.ctx, { propertyId: h.propertyId, client: fakeChannex().client });
+    const queued = (await listPublications(h.ctx, { propertyId: h.propertyId })).filter((p) => p.connectionId === result.connectionId);
+    expect(queued).toHaveLength(2);
+    for (const publication of queued) {
+      expect(publication.payload).toEqual({ from: '2026-11-02', to: addDays('2026-11-02', 500) });
+    }
   });
 
   it('records nothing in StayOps when Channex refuses part of the setup, and names what it already created there', async () => {

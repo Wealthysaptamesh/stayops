@@ -130,6 +130,9 @@ export function channexRevision(item: unknown): InboundRevision {
     const r = obj(entry);
     const nightsMinor: Record<string, number> = {};
     for (const [date, amount] of Object.entries(obj(r.days))) nightsMinor[date] = decimalToMinor(String(amount), currency);
+    const taxes = list(r.taxes).map(obj);
+    const inclusiveTaxes = taxes.filter((tax) => tax.is_inclusive === true);
+    if (inclusiveTaxes.length && inclusiveTaxes.length !== taxes.length) throw new Error('A Channex room mixes inclusive and exclusive taxes');
     const occupancy = obj(r.occupancy);
     return {
       key: str(r.booking_room_id) ?? String(i),
@@ -141,6 +144,7 @@ export function channexRevision(item: unknown): InboundRevision {
       children: whole(occupancy.children, 0),
       guestName: fullName(obj(list(r.guests)[0])) ?? guestName ?? 'Guest',
       nightsMinor,
+      ...(inclusiveTaxes.length ? { pricesIncludeTax: true } : {}),
     };
   });
   const email = str(customer.mail);

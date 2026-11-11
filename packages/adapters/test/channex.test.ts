@@ -139,6 +139,11 @@ const revision = {
 };
 
 describe('reading bookings from Channex', () => {
+  it('marks a room with an inclusive Channex tax as already tax-inclusive', () => {
+    const withTax = { ...revision, attributes: { ...revision.attributes, rooms: [{ ...revision.attributes.rooms[0], taxes: [{ name: 'GST', is_inclusive: true, total_price: '16.39' }] }] } };
+    expect(channexRevision(withTax).rooms[0]).toMatchObject({ pricesIncludeTax: true });
+  });
+
   it('turns a revision into rooms with an exact price per night in minor units', () => {
     expect(channexRevision(revision)).toEqual({
       revisionId: 'rev-1',

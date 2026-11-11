@@ -8,7 +8,7 @@
  */
 import { channexCreate, type ChannexClient } from '@stayops/adapters';
 import { schema, withTenant } from '@stayops/db';
-import { addDays } from '@stayops/domain';
+import { addDays, localDateInZone } from '@stayops/domain';
 import { and, eq } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { queueFullSync } from './distribution';
@@ -77,6 +77,11 @@ export async function connectChannex(ctx: Ctx, input: { propertyId: string; clie
     await audit(tx, ctx, { propertyId: input.propertyId, action: 'channel.connect', entityType: 'channel_connection', entityId: id, summary: { provider: 'channex', channexPropertyId, mappings: mappings.length } });
     return id;
   });
-  if (mappings.length) await queueFullSync(ctx, { connectionId, from: setup.businessDate, to: addDays(setup.businessDate, CHANNEX_FULL_SYNC_DAYS) });
+  if (mappings.length) {
+    // A hotel whose close has lagged must not publish dates that Channex already considers past.
+    const today = localDateInZone(ctx.clock.now(), setup.property.timezone);
+    const from = setup.businessDate > today ? setup.businessDate : today;
+    await queueFullSync(ctx, { connectionId, from, to: addDays(from, CHANNEX_FULL_SYNC_DAYS) });
+  }
   return { connectionId, channexPropertyId, mappings: mappings.length };
 }

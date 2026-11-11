@@ -16,7 +16,7 @@ writing). Domains and DNS are in `DOMAINS.md`.
 | Sign-in | Live Production, and `auth-oidc.test.ts` | Auth0 OIDC with MFA required on every sign-in (`OIDC_MFA_ACR`). Sign-in state cookie is `HttpOnly; Secure; SameSite=Lax`. A signed-out visitor goes to `/sign-in`. Simulated identity is refused in production by configuration |
 | API exposure | Anonymous requests to `stayops-api.vercel.app` | 302 to Vercel login. On 9 November it answered anonymously, because Standard Protection leaves production domains open; changed to protect every deployment (`"all"`). The web apps reach it server to server with the bypass secret, which appears in no response |
 | Security headers | Live staff and guest responses | Per-request nonce CSP with `strict-dynamic`, HSTS with subdomains, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies |
-| Database | Read-only check of Neon `production` | 7 of 7 migrations, 86 tables, row security forced on all 86, runtime roles not superuser and unable to bypass row security, no data |
+| Database | Read-only check of Neon `production`, 11 Nov | 8 of 8 migrations, 86 tables, row security forced on all 86, no data. Migration 0007 added `channel_connections.external_ref`; the live deployment still reads Neon `preview` |
 | Reservations and inventory | Code and `inventory.test.ts` (T01 to T03, T09) | Every room-night claim goes through the allocator; departure is exclusive; last-room and buyout races are safe. An expired hold stops counting at once (availability filters it and the allocator reclaims it), so a missing worker cannot block rooms |
 | Money | `folio.test.ts`, `review-money.test.ts`, ledger triggers | Integer minor units, append-only journals with reversals, balanced trial balance, tax only from configuration |
 | Online payment | Live Production guest API | No provider exists; booking answers 503 `payments_unavailable` by design. The simulator is refused in production |
@@ -28,7 +28,7 @@ writing). Domains and DNS are in `DOMAINS.md`.
 |---|---|---|---|---|
 | B1 | Critical | Vercel Hobby forbids commercial use. The owner chose to stay on Hobby for now | Owner | Upgrade the `tradevisor` team to Pro before the first paying hotel |
 | B2 | Critical | No live payment gateway: guests cannot book online | Owner, then engineering | A gateway contract (for example Razorpay, Cashfree or PayU), merchant onboarding per hotel, an adapter behind `PaymentGatewayAdapter`, and its signed webhooks |
-| B3 | Critical | The worker has no host. Not running: the outbox, group-block expiry, channel intake and publishing, staff notifications and escalation, session pruning | Owner decision | An always-on process (it runs a 3-second cycle), or a scheduled trigger calling `runCycle`. Hobby cron runs once a day, which is not enough |
+| B3 | Medium | There is no always-on worker host. QStash now runs `runCycle` every 2 minutes, so background work can lag by that interval | Owner decision | Keep the free schedule for the demo; choose an always-on host if a shorter delay is required |
 | B4 | Critical | The Auth0 client secret and the Upstash password were exposed earlier and are shared by Preview and Production | Owner | Rotate both; paste the new values only into Vercel |
 | B5 | High | Staff cannot be added from the app. No invite screen or API exists; `scripts/link-identity.ts` is the only path | Engineering | A tested invite flow: owner or manager invites by email, the person signs in, a grant is created for one property and role |
 | B6 | High | Auth0 Google sign-in uses Auth0's development keys | Owner | Own Google OAuth client in Auth0 |
@@ -93,7 +93,7 @@ Checked live on 10 November after PR #4 (`200c816`) and the DNS cutover, on the 
 | Guest site with no hotel says so, at the bare host and at a hotel path; no demo banner in Production | Pass |
 | A real person signs in and sees a hotel | Pass, on demo data: Production reads the synthetic `preview` database by the owner's choice (`DOMAINS.md`). Sign-in with MFA at `app.stayops.co.in`, today board, calendar, reservations and balances checked live |
 | A guest books and pays online | Not possible: no payment provider (B2) |
-| Background work runs | Fails: no worker host (B3) |
+| Background work runs | Pass for the demo: an Upstash QStash Free schedule calls `POST /api/internal/cycle` every 2 minutes. On 11 Nov the Production API deployment from `main` (`9767215`) was READY; unsigned POST returned 401; QStash deliveries returned 200; API runtime logs showed `POST /v1/internal/cycle` at 18:38 and 18:40 UTC, with no `Scheduled pass:` errors. One accidentally duplicated schedule was paused, leaving one active. Response count fields were not exposed by QStash's log view |
 
 On Preview (synthetic data), the full staff lifecycle was checked live on 9 November: Auth0 sign-in with MFA,
 reservation create, change and cancel, history kept after reload.
@@ -110,7 +110,7 @@ reservation create, change and cancel, history kept after reload.
 | Provisioning a hotel | Tested tool, operator-run |
 | Staff onboarding | Missing (B5) |
 | Platform administration (`platform.stayops.co.in`) | Not built: no operator console, billing, entitlements, data export or offboarding |
-| Background work for many hotels | Built per tenant and property in `runCycle`, but not running (B3) |
+| Background work for many hotels | Built per tenant and property in `runCycle`; called every 2 minutes by QStash Free in Production. An always-on worker host is still absent (B3) |
 
 ## 8. Channel integration readiness
 
