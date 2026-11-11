@@ -1,0 +1,118 @@
+# StayOps on one self-hosted server. See docs/production/FREE_HOSTING_PLAN.md and deploy/README.md.
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env.production up -d
+# Only Caddy publishes ports. The API, the worker, Postgres and Redis have no address outside the server, which is
+# what Vercel Authentication did for the API on Vercel. Every setting comes from deploy/.env.production (never in Git).
+name: stayops
+
+x-server: &server
+  image: stayops/server:${RELEASE:-local}
+  build: { context: .., dockerfile: deploy/server.Dockerfile }
+  env_file: .env.production
+  restart: unless-stopped
+  networks: [internal]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  caddy:
+    image: caddy:${CADDY_VERSION:-2.10.2}
+    restart: unless-stopped
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL}
+      APP_HOST: ${APP_HOST:?APP_HOST}
+      BOOK_HOST: ${BOOK_HOST:?BOOK_HOST}
+      APEX_HOSTS: ${APEX_HOSTS:?APEX_HOSTS}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    depends_on: [manager-web, hotel-web]
+
+  # The web apps hold no secret: no database, Redis or sign-in setting reaches them.
+  manager-web:
+    image: stayops/manager-web:${RELEASE:-local}
+    build: { context: .., dockerfile: deploy/web.Dockerfile, args: { APP: manager-web, API_URL: 'http://api:4000', STAYOPS_HTTPS: 'true' } }
+    environment: { PORT: '3000', API_URL: 'http://api:4000', STAYOPS_HTTPS: 'true' }
+    restart: unless-stopped
+    networks: [edge, internal]
+    depends_on: [api]
+
+  hotel-web:
+    image: stayops/hotel-web:${RELEASE:-local}
+    build: { context: .., dockerfile: deploy/web.Dockerfile, args: { APP: hotel-web, API_URL: 'http://api:4000', STAYOPS_HTTPS: 'true' } }
+    environment: { PORT: '3001', API_URL: 'http://api:4000', STAYOPS_HTTPS: 'true', SHARED_SITE_HOSTS: '${BOOK_HOST:?BOOK_HOST}' }
+    restart: unless-stopped
+    networks: [edge, internal]
+    depends_on: [api]
+
+  api:
+    <<: *server
+    working_dir: /app/apps/api
+    command: ['/app/node_modules/.bin/tsx', 'src/main.ts']
+    environment: { API_HOST: '0.0.0.0', PORT: '4000' }
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4000/v1/auth/config').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+
+  # The always-on worker: background work every 3 seconds. Replaces the QStash schedule used on Vercel.
+  worker:
+    <<: *server
+    working_dir: /app/apps/worker
+    command: ['/app/node_modules/.bin/tsx', 'src/main.ts']
+
+  # One-off: `docker compose run --rm migrate`. Applies migrations as the database owner and sets the app role's password.
+  migrate:
+    <<: *server
+    restart: 'no'
+    profiles: [tools]
+    working_dir: /app
+    command: ['/app/node_modules/.bin/tsx', 'packages/db/src/migrate-cli.ts']
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:${POSTGRES_VERSION:-18}
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD}
+      STAYOPS_OWNER_DB_PASSWORD: ${STAYOPS_OWNER_DB_PASSWORD:?STAYOPS_OWNER_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [internal]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'stayops']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:${REDIS_VERSION:-7.4}
+    restart: unless-stopped
+    command: ['sh', '-c', 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD}
+    volumes: [redisdata:/data]
+    networks: [internal]
+    healthcheck:
+      test: ['CMD', 'sh', '-c', 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  # Fixed ranges, so TRUSTED_PROXIES can name them and the API sees each visitor's own address.
+  edge: { ipam: { config: [{ subnet: 172.30.1.0/24 }] } }
+  internal: { ipam: { config: [{ subnet: 172.30.2.0/24 }] } }
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}
+  pgdata: {}
+  redisdata: {}

@@ -1,0 +1,17 @@
+# Only what the API, the worker and the operator commands need. Secrets, the web apps, tests and documents stay out.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!apps/*/package.json
+!apps/api/tsconfig.json
+!apps/api/src
+!apps/worker/tsconfig.json
+!apps/worker/src
+!packages
+!scripts/channex-connect.ts
+!scripts/link-identity.ts
+**/node_modules
+**/test
+**/*.tsbuildinfo
+**/.env*

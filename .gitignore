@@ -31,3 +31,8 @@ DIAMOND_LIVING_DELIVERABLES/
 
 # A real hotel's provisioning file (docs/beta/production-hotel.template.json) holds business details
 hotel.production.json
+
+# The self-hosted server writes these beside deploy/. See deploy/README.md.
+deploy/backups/
+deploy/.releases
+deploy/.deploy.lock

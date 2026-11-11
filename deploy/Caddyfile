@@ -1,0 +1,21 @@
+# HTTPS for every name, with certificates from Let's Encrypt renewed automatically. Plain HTTP redirects to HTTPS.
+# The names come from deploy/.env.production, so the same file serves the temporary test names and the real ones.
+# The API has no site here: it is reachable only by the two web apps, on the server's private network.
+{
+	email {$ACME_EMAIL}
+}
+
+{$APEX_HOSTS} {
+	# 308, as on Vercel: permanent, and a form submission keeps its method.
+	redir https://{$APP_HOST}{uri} 308
+}
+
+{$APP_HOST} {
+	encode zstd gzip
+	reverse_proxy manager-web:3000
+}
+
+{$BOOK_HOST} {
+	encode zstd gzip
+	reverse_proxy hotel-web:3001
+}
