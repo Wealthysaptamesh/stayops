@@ -2,25 +2,25 @@
 
 **Verdict: not ready for commercial production.** The tested core holds up: reservations, inventory, the ledger,
 tenant isolation and sign-in. The blockers are outside the code that CI checks: the hosting plan, online payment, the
-background worker, secret rotation, staff onboarding and observability. A successful Vercel build was not taken as
+background worker, staff onboarding and observability. A successful Vercel build was not taken as
 evidence of anything in this report; every claim names the check behind it.
 
 Scope: the Production deployment of 9 November (`main` at `c32c938`) and PR #4 (`936d778`, open at the time of
-writing). Domains and DNS are in `DOMAINS.md`.
+writing), with operational checks refreshed on 11 November. Domains and DNS are in `DOMAINS.md`.
 
 ## 1. Backend audit
 
 | Area | What was checked | Result |
 |---|---|---|
 | Test suites | CI run `42639830304` on `main` at `c32c938` | 716 unit and integration tests in 48 files, 122 browser tests, production builds, secret scan: all passed. With PR #4, 730 unit and integration tests pass locally |
-| Sign-in | Live Production, and `auth-oidc.test.ts` | Auth0 OIDC with MFA required on every sign-in (`OIDC_MFA_ACR`). Sign-in state cookie is `HttpOnly; Secure; SameSite=Lax`. A signed-out visitor goes to `/sign-in`. Simulated identity is refused in production by configuration |
+| Sign-in | Live Production on 11 Nov, and `auth-oidc.test.ts` | A fresh Continue with Google flow reached Auth0 MFA; after the owner entered the one-time code, the linked manager's `/today` page loaded. No development-key warning appeared. `OIDC_MFA_ACR` requests MFA on every sign-in; simulated identity is refused in production by configuration |
 | API exposure | Anonymous requests to `stayops-api.vercel.app` | 302 to Vercel login. On 9 November it answered anonymously, because Standard Protection leaves production domains open; changed to protect every deployment (`"all"`). The web apps reach it server to server with the bypass secret, which appears in no response |
 | Security headers | Live staff and guest responses | Per-request nonce CSP with `strict-dynamic`, HSTS with subdomains, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies |
 | Database | Read-only check of Neon `production`, 11 Nov | 8 of 8 migrations, 86 tables, row security forced on all 86, no data. Migration 0007 added `channel_connections.external_ref`; the live deployment still reads Neon `preview` |
 | Reservations and inventory | Code and `inventory.test.ts` (T01 to T03, T09) | Every room-night claim goes through the allocator; departure is exclusive; last-room and buyout races are safe. An expired hold stops counting at once (availability filters it and the allocator reclaims it), so a missing worker cannot block rooms |
 | Money | `folio.test.ts`, `review-money.test.ts`, ledger triggers | Integer minor units, append-only journals with reversals, balanced trial balance, tax only from configuration |
 | Online payment | Live Production guest API | No provider exists; booking answers 503 `payments_unavailable` by design. The simulator is refused in production |
-| Rate limiting | Configuration | Upstash Redis is configured. Whether Production fell back to memory could not be confirmed: Hobby keeps about an hour of logs and none were returned |
+| Rate limiting | Upstash TLS PING and new API logs, 11 Nov | The rotated Redis URL returned `PONG`; 15 records from the rebuilt Production API had no Redis fallback warning. This does not establish behavior under load |
 
 ## 2. Blockers
 
@@ -29,9 +29,8 @@ writing). Domains and DNS are in `DOMAINS.md`.
 | B1 | Critical | Vercel Hobby forbids commercial use. The owner chose to stay on Hobby for now | Owner | Upgrade the `tradevisor` team to Pro before the first paying hotel |
 | B2 | Critical | No live payment gateway: guests cannot book online | Owner, then engineering | A gateway contract (for example Razorpay, Cashfree or PayU), merchant onboarding per hotel, an adapter behind `PaymentGatewayAdapter`, and its signed webhooks |
 | B3 | Medium | There is no always-on worker host. QStash now runs `runCycle` every 2 minutes, so background work can lag by that interval | Owner decision | Keep the free schedule for the demo; choose an always-on host if a shorter delay is required |
-| B4 | Critical | The Auth0 client secret was rotated on 11 November and the shared Sensitive Vercel value was updated for Preview and Production; the Upstash Redis password exposed earlier still needs rotation. The in-app Upstash account has no Redis database, and its two temporary management keys were revoked | Owner / engineering | Sign into the resource-owning Upstash account, reset its Redis password, update the shared Sensitive `REDIS_URL`, redeploy both API environments, and verify sign-in and Redis connectivity |
 | B5 | High | Staff cannot be added from the app. No invite screen or API exists; `scripts/link-identity.ts` is the only path | Engineering | A tested invite flow: owner or manager invites by email, the person signs in, a grant is created for one property and role |
-| B6 | High | A free Google OAuth Web client now exists in the `stayops-identity` project, with an External consent screen and one test user. Its credentials were applied to Auth0 `google-oauth2`, but interactive sign-in and removal of the development-key warning are unverified | Owner / engineering | Complete Google/MFA sign-in as the test user, confirm Auth0 uses the new client, then complete the branding information needed to publish for other staff |
+| B6 | High | The dedicated Google OAuth client is connected to Auth0, and the listed test user completed Google/MFA sign-in on 11 November. The External consent screen remains in Testing for one user; branding is incomplete | Owner / engineering | Complete consent branding and publishing before onboarding other staff |
 | B7 | High | No observability: about an hour of logs, no log drain, no error alerts, no uptime checks | Owner decision | Pro log drains or an error tracker, and an uptime monitor on `app`, `book` and `api` |
 | B8 | High | Recovery not proven on Neon. The restore drill (T18) ran on local Docker only | Engineering | Run `npm run db:restore-drill` against a Neon branch and record the recovery time |
 | B9 | High | No real hotel provisioned | Owner | Fill `hotel.production.json` with the accountant's GST rules, then run the provisioning command (section 4) |
@@ -40,6 +39,10 @@ writing). Domains and DNS are in `DOMAINS.md`.
 | B12 | Medium | Guests are not told of desk changes; no outbound messages exist | Engineering | Email or WhatsApp provider, with owner authorization |
 | B13 | Medium | Partial cancellation and split folios are not built | Engineering | Product decision on scope |
 | B14 | Medium | Domain auto-renew is off at GoDaddy; `stayops.co.in` expires 4 November 2027 | Owner | Turn auto-renew on, or renew before expiry |
+
+Resolved on 11 November: the Auth0 client secret and Upstash Redis password were rotated. Their existing Sensitive
+Vercel variables target Preview and Production; both rebuilt API deployments reached READY. The new Redis URL passed
+a TLS PING. The temporary Upstash management key was revoked and returned 401, and local temporary copies were removed.
 
 ## 3. Fixes made and their tests
 

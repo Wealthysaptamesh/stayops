@@ -45,8 +45,8 @@ Recovered from the local Codex session log, since no export was supplied.
   origin URLs, and saved an MFA policy.
 - Saved `REDIS_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` as Preview variables on `stayops-api`,
   the Redis URL and client secret as Sensitive, then redeployed the API.
-- **Security incident, still open:** while inspecting the dashboards, Codex's screen tool displayed the Auth0 client
-  secret and the Upstash Redis password. Both must be rotated (section 16).
+- **Security incident resolved on 11 November:** while inspecting the dashboards, Codex's screen tool displayed the
+  Auth0 client secret and the Upstash Redis password. Both were rotated, and the Vercel Sensitive values were updated.
 
 ## 4. Work completed by Claude
 
@@ -125,16 +125,19 @@ an API cold start, and none existed on `wiring-check`. Local settings files, all
 
 ## 8. Upstash
 
-Database `stayops`, Free, TLS. `REDIS_URL` is a Sensitive Preview variable on the API. Evidence it works: the API
-started cleanly from 09:47 UTC on, and served rate-limited public requests without logging
-`Rate limiter fell back to memory`, which it logs on the first Redis failure. The password was exposed (section 3).
+Database `stayops`, Free, TLS. `REDIS_URL` is one Sensitive API variable targeting Preview and Production. On
+11 November its password was reset, the API deployments were rebuilt, and the new TLS URL returned `PONG`. The new
+Production logs had no Redis fallback warning in 15 returned records. The temporary management key was revoked and
+returned 401 on a subsequent API request; local temporary secret files were removed.
 
 ## 9. Auth0
 
 - Issuer `https://dev-ddk8udao3jbbpdus.us.auth0.com/`, which matches `OIDC_ISSUER` exactly, trailing slash included.
 - Verified: the API's sign-in start redirects to that tenant with the Preview callback URL, PKCE and a nonce, and
   Auth0 answers with its login page, not a callback mismatch. Sign-up is open on the database connection.
-  Google sign-in uses Auth0's development keys.
+  A dedicated Google OAuth Web client has since been connected to Auth0. On 11 November, a fresh browser flow through
+  Continue with Google reached the Auth0 MFA code screen; after the owner entered the code, `/today` loaded as the
+  linked manager. No development-key warning appeared in that flow.
 - MFA: one-time password (authenticator app) is the enabled factor; the policy is **Always**.
 - Auth0 skips its MFA prompt when a session already passed MFA, and such tokens carry no MFA claim, so StayOps
   refused them with `mfa_required`. Fixed by setting `OIDC_MFA_ACR=http://schemas.openid.net/pape/policies/2007/06/multi-factor`
@@ -154,8 +157,10 @@ started cleanly from 09:47 UTC on, and served rate-limited public requests witho
 1. Done: the owner's Google login (`google-oauth2|…`) is linked to `demo.manager@example.test` on `preview`.
    To link someone else, find `Sign-in refused, not linked to any hotel: <subject>` in the API runtime log, then:
    `npx tsx --env-file=.env.beta-preview scripts/link-identity.ts --email <their StayOps email> --issuer https://dev-ddk8udao3jbbpdus.us.auth0.com/ --subject <the part after the issuer>`
-2. Still open: rotate the Auth0 client secret and the Upstash password, then update the two Sensitive variables in Vercel.
-3. Google sign-in uses Auth0's development keys. Fine for Preview; give it real keys or turn it off before Production.
+2. Done: the Auth0 client secret and Upstash Redis password were rotated, and both Sensitive Vercel values were updated
+   for Preview and Production. Fresh Google/MFA sign-in opened the live manager's `/today` page on 11 November.
+3. The dedicated Google OAuth client is connected to Auth0. Its consent screen is in Testing with one test user;
+   complete the branding information before onboarding other staff.
 
 ## 12. Reservation lifecycle
 
@@ -224,18 +229,15 @@ there is no real payment provider and the simulator is refused in production mod
 
 ## 16. Remaining user actions
 
-1. Rotate the Auth0 client secret and the Upstash password; paste the new values only into Vercel. Preview and
-   Production share both.
-2. Decide where the worker runs.
-3. Fill `hotel.production.json` with the real hotel, its owner and the GST configuration from the accountant.
-4. Decide on commercial use: Vercel Hobby is non-commercial.
+1. Decide where the worker runs.
+2. Fill `hotel.production.json` with the real hotel, its owner and the GST configuration from the accountant.
+3. Decide on commercial use: Vercel Hobby is non-commercial.
 
 ## 17. Next steps
 
-1. Rotate the two exposed secrets.
-2. Provision the real hotel from `hotel.production.json`, then sign in to Production as its owner.
-3. Run the worker against `preview` for a test session and watch the outbox drain.
-4. Replace Auth0's Google development keys before real use.
+1. Provision the real hotel from `hotel.production.json`, then sign in to Production as its owner.
+2. Run the worker against `preview` for a test session and watch the outbox drain.
+3. Finish Google consent branding before onboarding other staff; the app remains in Testing for one listed test user.
 
 ## Checklist
 
@@ -245,7 +247,7 @@ there is no real payment provider and the simulator is refused in production mod
 | VERIFIED | Production: Neon `production` migrated with no data; PR #2 merged; all three Production deployments READY; API protected on its production domain; staff site reaches the API and starts Auth0 sign-in |
 | COMPLETED | Bypass header in both web apps; build rule; guest project; guest host registered; unlinked-subject log; `OIDC_MFA_ACR`; API protection set to `"all"` |
 | IN PROGRESS | None |
-| BLOCKED | Secret rotation (user); worker host decision (user); real hotel data (user); commercial-use decision (user) |
+| BLOCKED | Worker host decision (user); real hotel data (user); commercial-use decision (user) |
 | NOT STARTED | Hosted worker; real hotel provisioning |
 
 ## 18. Continuation, 11 November
@@ -256,6 +258,6 @@ there is no real payment provider and the simulator is refused in production mod
 - Channex staging is connected locally. Tenant `c1e3d211-aea7-4abe-9b46-d0726096c686`, local property `3e01de45-e658-44c2-b4e5-990fcb7efc58`, Channex property `03af519b-10a6-49d0-bcd2-0a5f1cbdd0b9`, connection `0b337650-0971-4044-b30f-d229e4426aeb`. The staging key is only in `E:\Diamond living\.env`. Four mapped rates and availabilities read back exactly. `date_to` was inclusive on staging and the baseline was restored. A synthetic booking (`9b94d524-1dab-4748-a2e0-11d20c1a36fd`) was received and acknowledged, modified to INR 6,100 gross with inclusive tax split, and cancelled. Channex Booking CRS changed room IDs during the lifecycle, so the modification became a replacement reservation. The feed ended with zero pending revisions; one redundant cancellation exception was resolved and retried after an idempotency fix. See ADR 0007.
 - The first synthetic booking exposed double taxation: INR 6,000 from Channex was recorded as INR 6,720. PR #6 propagated Channex's inclusive-tax marker and keeps the source gross. It merged as `3b58cf9` after six CI jobs and three Vercel checks passed. All three merged Production deployments reached READY; the public staff and guest routes responded, the API redirected anonymous visitors to Vercel Authentication, and unsigned cycle POST returned 401.
 - The Auth0 `stayops` client secret was rotated using the Auth0 Management API with `update:client_keys`. The returned value was streamed directly to the existing Sensitive `OIDC_CLIENT_SECRET` Vercel variable targeting Preview and Production, with no value printed or committed. API Production redeployment `dpl_BHAH8jzAd9iDN74GPs1MnVpq42De` and Preview redeployment `dpl_3TpuAiX8bG6yFLozSSVDFUun3PzV` reached READY. A fresh Google/MFA sign-in check remains pending.
-- Upstash Redis password rotation is pending because the in-app browser was signed into a Personal account with zero Redis databases and zero QStash schedules, while the existing Edge session has a `Database: stayops` tab. Two temporary Developer API keys were created for the reset attempt and both were revoked; the console showed `Key deleted successfully` after each. Their git-ignored local copies were removed. No Redis password or Vercel `REDIS_URL` value changed. The resource-owning Upstash account must be signed into the in-app browser before this rotation can continue.
-- A free Google Cloud project `stayops-identity` was created with an External OAuth consent screen and one test user, `saptamesh.khedkar468@gmail.com`. Its Web client `StayOps Auth0 Google` (`451764197878-af8ld9eiker3mas85454ihnmnkre4ht5.apps.googleusercontent.com`) has only `https://dev-ddk8udao3jbbpdus.us.auth0.com/login/callback` as a redirect URI. The client ID and secret were applied to the existing Auth0 `google-oauth2` connection through the Management API; the client ID persisted on readback, and the git-ignored temporary secret file was removed. The Google app is in Testing, so only listed test users can sign in; publishing needs further branding information. Interactive sign-in and disappearance of Auth0's development-key warning have not yet been verified.
+- The resource-owning Upstash account in Edge had the `stayops` Free database (`bd08e0b4-bbbc-4092-8318-7c5893618258`); the separate in-app Personal account had no databases. The official Upstash API reset only the `stayops` password. The returned TLS URL was applied to the existing Sensitive `REDIS_URL` variable targeting Preview and Production. API redeployments `dpl_FzjghASmHFzhEoEKRtQ5TsQBw6sH` (Production) and `dpl_G9URRorfSRYoAgZ28SmndMdHzDbY` (Preview) reached READY. The new URL returned `PONG`; 15 new Production log records contained no Redis fallback warning; the API still redirected anonymous visitors to Vercel Authentication and rejected unsigned cycle POST with 401. The temporary 90-day Read/Write management key was revoked, returned 401 on a subsequent API request, and its git-ignored local copy was deleted. The temporary Redis URL file was also deleted. No credential was committed.
+- A free Google Cloud project `stayops-identity` was created with an External OAuth consent screen and one test user, `saptamesh.khedkar468@gmail.com`. Its Web client `StayOps Auth0 Google` (`451764197878-af8ld9eiker3mas85454ihnmnkre4ht5.apps.googleusercontent.com`) has only `https://dev-ddk8udao3jbbpdus.us.auth0.com/login/callback` as a redirect URI. The client ID and secret were applied to the existing Auth0 `google-oauth2` connection through the Management API; the client ID persisted on readback, and the git-ignored temporary secret file was removed. The Google app is in Testing, so only listed test users can sign in; publishing needs further branding information. A fresh 11 November browser sign-in through Continue with Google reached MFA, and after the owner entered the one-time code the live manager `/today` page loaded for The Saffron Courtyard. No development-key warning appeared in that observed flow.
 - On 11 November, a live recheck returned 308 from `stayops.co.in` and `www`, 307 from `app` to `/today`, 200 from `book.stayops.co.in/saffron`, 302 from `api.stayops.co.in` to Vercel Authentication, and 401 from an unsigned cycle POST. `npm run typecheck` passed. The full `npm test` run had 736 passing tests and four database-backed files timed out under concurrent execution; each of those four files passed in isolation (82 tests total). A second full run with one worker stalled and was stopped. No application code changed in this documentation update.
