@@ -2,11 +2,11 @@
 
 import type { Permission } from '@stayops/domain';
 import { Badge, Button, clsx, SimulatedBadge } from '@stayops/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BarChart3, BedDouble, CalendarDays, Globe, IndianRupee, LayoutDashboard, Link2, LogOut, Menu, Plug, Plus, Search, Sparkles, Tag, Upload, Wrench, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { NewBookingDrawer, type BookingPrefill } from '@/components/new-booking';
 import { api } from '@/lib/api';
 import { dateLabel } from '@/lib/format';
@@ -59,6 +59,26 @@ function ConnectionHealth() {
       <span className={clsx(problems || offline ? 'font-medium text-warning' : 'text-muted')}>{label}</span>
       {simulated && <SimulatedBadge />}
     </Link>
+  );
+}
+
+// Screens stop refreshing while nobody uses them (`lib/activity.ts`). Say so, so a board left on the desk is not
+// mistaken for a live one.
+function PausedNote() {
+  const live = useSyncExternalStore(
+    (onChange) => focusManager.subscribe(onChange),
+    () => focusManager.isFocused(),
+    () => true,
+  );
+  return (
+    <span role="status" className="text-xs text-muted">
+      {!live && (
+        <>
+          <span className="hidden xl:inline">Updates paused. Move the mouse or press a key to refresh.</span>
+          <span className="xl:hidden">Updates paused</span>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -220,6 +240,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Badge>
             <GlobalSearch />
             <div className="ml-auto flex items-center gap-2">
+              <PausedNote />
               <ConnectionHealth />
               {showNewBooking && (
                 <Button variant="primary" aria-label="New booking" onClick={() => setBooking({ open: true })}>

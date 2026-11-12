@@ -5,6 +5,7 @@
  * staff from the app; see docs/production/READINESS.md, blocker B5.
  */
 import { safeErrorMessage, schema, withTenant, type Database } from '@stayops/db';
+import { eq } from 'drizzle-orm';
 import type { Clock } from '@stayops/domain';
 import * as s from '@stayops/services';
 import type pg from 'pg';
@@ -32,7 +33,8 @@ export interface ProvisionRoomType {
 
 export interface ProvisionInput {
   tenantName: string;
-  property: { name: string; legalName: string; address: string; businessDate: string; timezone?: string; currency?: string };
+  /** `checkInTime` and `checkOutTime` are HH:MM, local to the hotel. Left out, they stay 14:00 and 11:00. */
+  property: { name: string; legalName: string; address: string; businessDate: string; timezone?: string; currency?: string; checkInTime?: string; checkOutTime?: string };
   taxRules: ProvisionTaxRule[];
   roomTypes: ProvisionRoomType[];
   rateDays: number;
@@ -73,6 +75,11 @@ const whole = (value: unknown, path: string, min = 0): number => {
 const date = (value: unknown, path: string): string => {
   const v = text(value, path);
   if (!DATE.test(v)) throw new Error(`${path} must be a date written YYYY-MM-DD`);
+  return v;
+};
+const clock24 = (value: unknown, path: string): string => {
+  const v = text(value, path);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new Error(`${path} must be a time written HH:MM, from 00:00 to 23:59`);
   return v;
 };
 const list = (value: unknown, path: string): unknown[] => {
@@ -144,6 +151,8 @@ export function readProvisionInput(raw: unknown): ProvisionInput {
       businessDate: date(property.businessDate, 'property.businessDate'),
       ...(property.timezone === undefined ? {} : { timezone: text(property.timezone, 'property.timezone') }),
       ...(property.currency === undefined ? {} : { currency: text(property.currency, 'property.currency') }),
+      ...(property.checkInTime === undefined ? {} : { checkInTime: clock24(property.checkInTime, 'property.checkInTime') }),
+      ...(property.checkOutTime === undefined ? {} : { checkOutTime: clock24(property.checkOutTime, 'property.checkOutTime') }),
     },
     taxRules,
     roomTypes,
@@ -169,7 +178,16 @@ export async function provisionTenant(deps: { db: Database; admin: pg.Pool; cloc
   const tenantId = (rows[0] as { id: string }).id;
   try {
     const ctx = s.makeCtx({ db: deps.db, clock: deps.clock }, tenantId, 'system:provision');
-    const propertyId = await s.createProperty(ctx, input.property);
+    const { checkInTime, checkOutTime, ...property } = input.property;
+    const propertyId = await s.createProperty(ctx, property);
+    if (checkInTime || checkOutTime) {
+      await withTenant(deps.db, tenantId, (tx) =>
+        tx
+          .update(schema.properties)
+          .set({ ...(checkInTime ? { checkInTime } : {}), ...(checkOutTime ? { checkOutTime } : {}) })
+          .where(eq(schema.properties.id, propertyId)),
+      );
+    }
     for (const rule of input.taxRules) await s.addTaxRule(ctx, { propertyId, ...rule });
     const planId = await withTenant(deps.db, tenantId, async (tx) => {
       const [plan] = await tx.insert(schema.ratePlans).values({ tenantId, propertyId, code: 'BAR', name: 'Best available rate' }).returning({ id: schema.ratePlans.id });

@@ -87,9 +87,10 @@ awake all month (about 182 hours at the smallest size), past that limit. On the 
 
 ## Right now, before the move
 
-The free QStash schedule calls every 2 minutes, which may keep the Neon `preview` database awake all month and use up
-its 100 compute-hours mid-month. Check usage in the Neon console. If it is climbing past about 3 hours a day, change
-the QStash schedule to every 10 minutes until the move.
+The free QStash schedule called every 2 minutes, which could keep the Neon database awake all month and use up its
+100 compute-hours mid-month. On 12 November 2026 it was changed to every 10 minutes, so the database can sleep between
+calls (`docs/production/BACKGROUND_JOBS.md`). Production now reads the Neon `production` branch. Check usage in the
+Neon console. If it is still climbing past about 3 hours a day, slow the schedule further or make the move.
 
 ## Alternatives considered
 

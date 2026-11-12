@@ -91,26 +91,22 @@ Checked live afterwards:
 Rollback points: API Production before the change `dpl_J6bBvxcDw8ZJmA3MsJ1jgLH5hJmu`; staff `dpl_zpHnxuPSTpuNrmtGQWLL4m8n6onE`;
 guest `dpl_HhpvnrAsbkY2iK8cboMMoH97sZNk`.
 
-## Production shows the demo data (owner's choice, 10 November 2026)
+## Production runs the real hotel (12 November 2026)
 
-There is no real hotel yet, and the owner wants `stayops.co.in` and `app.stayops.co.in` to show working software.
-So the API's Production `DATABASE_URL` points at the **Neon `preview` branch** (synthetic hotels The Saffron
-Courtyard and Neem Tree Residency), not at `production`. The `production` branch is untouched: migrated, empty.
+Hotel City Crown (CROWMPEAK PVT LTD, Nashik) is provisioned on the Neon `production` branch, and the API's
+Production `DATABASE_URL` points there. Production no longer reads the demo `preview` branch.
 
-- The owner's Google sign-in is linked there as manager of The Saffron Courtyard. Checked live: sign-in with MFA at
-  `app.stayops.co.in` opens the today board; calendar, reservations and balances load; every API call after sign-in
-  answered 200.
-- `book.stayops.co.in/saffron` is registered on the preview database and shows that hotel. Online booking still
-  answers "not available": no payment provider.
-- Preview and Production now share one database. A change made in either shows in both.
-- API Production deployment with this setting: `dpl_C8vNNywCwgcxnGqEX9D8r25f2Ym1`.
-
-To switch Production to its own database (when a real hotel is ready):
-
-1. Set the `stayops-api` Production `DATABASE_URL` (Sensitive) to the `stayops_app` pooled address of Neon
-   `production`, the value in the local `.env.beta`.
-2. Redeploy the API Production deployment from `main`.
-3. Provision the real hotel (`READINESS.md`, section 4).
+- 12 rooms in three types: Classic Non-AC (201, 202) at ₹1,700, Classic AC (203 to 208) at ₹2,000, Deluxe AC
+  (101 to 104) at ₹2,500, each for 2 guests and up to 4. Prices set for 12 November 2026 to 11 November 2027.
+- Check-in 12:00, check-out 11:00. Room tax: one 0% rule, "No GST charged (owner's instruction, 12 November 2026)".
+  Change it, effective-dated, when the CA says GST applies.
+- Owner: the owner's Google sign-in. Booking site: `https://book.stayops.co.in/citycrown`, phone 0253 411 0556.
+- Checked live: the booking site shows the hotel without a demo banner, and a 2-night search for 2 adults offers all
+  three types at ₹3,400, ₹4,000 and ₹5,000. The demo site `/saffron` now says it was not found.
+- API Production deployment: `dpl_28eReNPHoHbkvmm8CXTCFSAERy67`. The one before it,
+  `dpl_FqrBEj4DhcbxYWaDTJNeUgDfYCuy`, still reads the demo data and is the instant rollback.
+- Not yet set: the extra-bed charge for a 3rd and 4th guest. Not yet checked: the owner's own sign-in on the real data.
+- The source file `hotel.production.json` is git-ignored and stays on the owner's computer.
 
 ## Rollback
 
