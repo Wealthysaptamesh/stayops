@@ -5,7 +5,7 @@ import 'reflect-metadata';
 import { createHash, createHmac } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { verifyQStashSignature } from '../src/qstash';
 import { closeTestDb, makeHotel, testDb, type TestHotel } from '../../../test-support/fixtures';
@@ -89,6 +89,21 @@ describe('the scheduled pass endpoint', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ tenants: 1, properties: 1, errors: 0 });
     expect((await getGroup(h.ctx, id)).status).toBe('released');
+  });
+
+  it('logs where the time went, in one line that names no hotel', async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => void lines.push(args.join(' ')));
+    try {
+      expect((await call(app, sign('{}'))).status).toBe(200);
+    } finally {
+      log.mockRestore();
+    }
+    const timing = lines.filter((l) => l.startsWith('Scheduled pass took'));
+    expect(timing).toHaveLength(1);
+    expect(timing[0]).toMatch(/^Scheduled pass took \d+ ms: signature \d+ ms, pass \d+ ms \(tenants \d+, properties \d+, pull \d+, inbound \d+, holds \d+, groups \d+, outbox \d+, requeue \d+, publish \d+, notify \d+, escalate \d+\); 1 tenants, 1 properties, 0 errors; server up \d+ s$/);
+    expect(timing[0]).not.toContain(h.tenantId);
+    expect(timing[0]).not.toContain(h.propertyId);
   });
 
   it('refuses an unsigned or wrongly signed call', async () => {
