@@ -28,6 +28,10 @@ export interface CycleDeps {
   onlyTenants?: string[];
 }
 
+/** The steps of a pass, in the order they run. Their times show where a slow pass spends it. */
+const STEPS = ['tenants', 'properties', 'pull', 'inbound', 'holds', 'groups', 'outbox', 'requeue', 'publish', 'notify', 'escalate'] as const;
+export type CycleStep = (typeof STEPS)[number];
+
 export interface CycleSummary {
   tenants: number;
   properties: number;
@@ -35,6 +39,8 @@ export interface CycleSummary {
   inbound: number;
   published: number;
   errors: string[];
+  /** Milliseconds spent in each step, added up over every tenant and property. Contains no hotel detail. */
+  stepMs: Record<CycleStep, number>;
 }
 
 /**
@@ -42,19 +48,32 @@ export interface CycleSummary {
  * property is recorded and does not stop the others. Each step is idempotent, so a repeated pass is safe.
  */
 export async function runCycle(deps: CycleDeps): Promise<CycleSummary> {
-  const summary: CycleSummary = { tenants: 0, properties: 0, outbox: 0, inbound: 0, published: 0, errors: [] };
-  const tenants = deps.onlyTenants ?? (await tenantsWithWork(deps.db));
+  const stepMs = Object.fromEntries(STEPS.map((name) => [name, 0])) as Record<CycleStep, number>;
+  const summary: CycleSummary = { tenants: 0, properties: 0, outbox: 0, inbound: 0, published: 0, errors: [], stepMs };
+  // Wall-clock time, not the injected clock: a test's fixed clock never moves.
+  const timed = async <T>(name: CycleStep, fn: () => Promise<T>): Promise<T> => {
+    const start = performance.now();
+    try {
+      return await fn();
+    } finally {
+      stepMs[name] += Math.round(performance.now() - start);
+    }
+  };
+  const tenants = deps.onlyTenants ?? (await timed('tenants', () => tenantsWithWork(deps.db)));
   for (const tenantId of tenants) {
     summary.tenants++;
     const ctx = makeCtx(deps, tenantId, 'system:worker');
     let properties: Array<{ id: string }>;
     try {
-      properties = await listTenantProperties(ctx);
-      const now = deps.clock.now().getTime();
-      if (now - (lastSessionPrune.get(tenantId) ?? 0) >= HOUR_MS) {
-        lastSessionPrune.set(tenantId, now);
-        await pruneAuthSessions(ctx);
-      }
+      properties = await timed('properties', async () => {
+        const found = await listTenantProperties(ctx);
+        const now = deps.clock.now().getTime();
+        if (now - (lastSessionPrune.get(tenantId) ?? 0) >= HOUR_MS) {
+          lastSessionPrune.set(tenantId, now);
+          await pruneAuthSessions(ctx);
+        }
+        return found;
+      });
     } catch (err) {
       summary.errors.push(`tenant ${tenantId}: ${safeErrorMessage(err)}`);
       continue;
@@ -62,9 +81,9 @@ export async function runCycle(deps: CycleDeps): Promise<CycleSummary> {
     for (const property of properties) {
       summary.properties++;
       // Each step stands alone: a problem applying inbound events must not stop availability going out.
-      const step = async (fn: () => Promise<number | void>): Promise<number> => {
+      const step = async (name: CycleStep, fn: () => Promise<number | void>): Promise<number> => {
         try {
-          return (await fn()) ?? 0;
+          return (await timed(name, fn)) ?? 0;
         } catch (err) {
           summary.errors.push(`property ${property.id}: ${safeErrorMessage(err)}`);
           return 0;
@@ -73,19 +92,19 @@ export async function runCycle(deps: CycleDeps): Promise<CycleSummary> {
       const now = deps.clock.now().getTime();
       if (now - (lastPull.get(property.id) ?? -Infinity) >= PULL_EVERY_MS) {
         lastPull.set(property.id, now);
-        await step(async () => {
+        await step('pull', async () => {
           const pulled = await pullChannelBookings(ctx, property.id, deps.adapterFor);
           if (pulled.errors.length) throw new Error(pulled.errors.join('; '));
         });
       }
-      summary.inbound += await step(() => processReceivedChannelEvents(ctx, property.id));
-      await step(() => sweepAllExpiredHolds(ctx, property.id));
-      await step(() => expireGroupBlocks(ctx, property.id));
-      summary.outbox += await step(() => processOutbox(ctx, property.id));
-      await step(() => requeueDueFailures(ctx, property.id));
-      summary.published += await step(() => dispatchPublications(ctx, property.id, deps.adapterFor));
-      await step(() => deliverInAppNotifications(ctx, property.id));
-      await step(() => escalateUnacknowledged(ctx, property.id));
+      summary.inbound += await step('inbound', () => processReceivedChannelEvents(ctx, property.id));
+      await step('holds', () => sweepAllExpiredHolds(ctx, property.id));
+      await step('groups', () => expireGroupBlocks(ctx, property.id));
+      summary.outbox += await step('outbox', () => processOutbox(ctx, property.id));
+      await step('requeue', () => requeueDueFailures(ctx, property.id));
+      summary.published += await step('publish', () => dispatchPublications(ctx, property.id, deps.adapterFor));
+      await step('notify', () => deliverInAppNotifications(ctx, property.id));
+      await step('escalate', () => escalateUnacknowledged(ctx, property.id));
     }
   }
   return summary;

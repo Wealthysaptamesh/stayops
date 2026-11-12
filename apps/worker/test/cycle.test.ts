@@ -41,6 +41,15 @@ describe('worker cycle', () => {
     await expect(getGroup(h.ctx, id)).resolves.toMatchObject({ status: 'released', unpicked: 0 });
   });
 
+  it('says how long each step took, added up over every property', async () => {
+    const a = await makeHotel();
+    const b = await makeHotel();
+    const summary = await runCycle(deps(a, new SimulatedChannelAdapter(), b));
+    expect(Object.keys(summary.stepMs)).toEqual(['tenants', 'properties', 'pull', 'inbound', 'holds', 'groups', 'outbox', 'requeue', 'publish', 'notify', 'escalate']);
+    for (const ms of Object.values(summary.stepMs)) expect(ms).toBeGreaterThanOrEqual(0);
+    expect(Object.values(summary.stepMs).reduce((s, ms) => s + ms, 0)).toBeGreaterThan(0);
+  });
+
   it('publishes each tenant only under its own context and mappings', async () => {
     const a = await makeHotel();
     const b = await makeHotel();
