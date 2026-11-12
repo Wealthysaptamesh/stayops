@@ -97,6 +97,13 @@ describe('provisioning a real hotel', () => {
     expect(grants).toEqual({ a: 1, b: 1 });
   });
 
+  it('sets the hotel’s check-in and check-out times when the file gives them', async () => {
+    const input = hotel();
+    const result = await provisionTenant({ db, admin: testAdmin(), clock }, { ...input, property: { ...input.property, checkInTime: '12:00', checkOutTime: '11:00' } });
+    const times = await one<{ check_in: string; check_out: string }>(`SELECT check_in_time::text AS check_in, check_out_time::text AS check_out FROM properties WHERE id = $1`, [result.propertyId]);
+    expect(times).toEqual({ check_in: '12:00:00', check_out: '11:00:00' });
+  });
+
   it('refuses to provision the same hotel twice, and changes nothing the second time', async () => {
     const input = hotel();
     await provisionTenant({ db, admin: testAdmin(), clock }, input);
@@ -126,6 +133,11 @@ describe('reading a hotel file', () => {
   it('refuses synthetic or example data, which must never reach a real database', () => {
     expect(() => readProvisionInput({ ...valid(), tenantName: 'The Saffron Courtyard (synthetic demo)' })).toThrow(/synthetic/);
     expect(() => readProvisionInput({ ...valid(), owner: { ...(valid().owner as object), email: 'demo.owner@example.test' } })).toThrow(/synthetic/);
+  });
+
+  it('refuses a check-in or check-out time that is not HH:MM', () => {
+    expect(() => readProvisionInput({ ...valid(), property: { ...(valid().property as object), checkInTime: 'noon' } })).toThrow(/checkInTime/);
+    expect(() => readProvisionInput({ ...valid(), property: { ...(valid().property as object), checkOutTime: '25:00' } })).toThrow(/checkOutTime/);
   });
 
   it('refuses a room number used twice', () => {
