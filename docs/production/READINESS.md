@@ -28,7 +28,7 @@ writing), with operational checks refreshed on 11 November. Domains and DNS are 
 |---|---|---|---|---|
 | B1 | Critical | Vercel Hobby forbids commercial use. The owner chose to stay on Hobby for now | Owner | Upgrade the `tradevisor` team to Pro before the first paying hotel |
 | B2 | Critical | No live payment gateway: guests cannot book online | Owner, then engineering | A gateway contract (for example Razorpay, Cashfree or PayU), merchant onboarding per hotel, an adapter behind `PaymentGatewayAdapter`, and its signed webhooks |
-| B3 | Medium | There is no always-on worker host. QStash now runs `runCycle` every 2 minutes, so background work can lag by that interval | Owner decision | Keep the free schedule for the demo; choose an always-on host if a shorter delay is required |
+| B3 | Medium | There is no always-on worker host. QStash now runs `runCycle` every 10 minutes (every 2 until 12 Nov, slowed to save Neon compute-hours), so background work can lag by that interval | Owner decision | Keep the free schedule for the demo; choose an always-on host if a shorter delay is required |
 | B5 | High | Staff cannot be added from the app. No invite screen or API exists; `scripts/link-identity.ts` is the only path | Engineering | A tested invite flow: owner or manager invites by email, the person signs in, a grant is created for one property and role |
 | B6 | High | The dedicated Google OAuth client is connected to Auth0, and the listed test user completed Google/MFA sign-in on 11 November. The External consent screen remains in Testing for one user; branding is incomplete | Owner / engineering | Complete consent branding and publishing before onboarding other staff |
 | B7 | High | No observability: about an hour of logs, no log drain, no error alerts, no uptime checks | Owner decision | Pro log drains or an error tracker, and an uptime monitor on `app`, `book` and `api` |
@@ -96,7 +96,7 @@ Checked live on 10 November after PR #4 (`200c816`) and the DNS cutover, on the 
 | Guest site with no hotel says so, at the bare host and at a hotel path; no demo banner in Production | Pass |
 | A real person signs in and sees a hotel | Pass, on demo data: Production reads the synthetic `preview` database by the owner's choice (`DOMAINS.md`). Sign-in with MFA at `app.stayops.co.in`, today board, calendar, reservations and balances checked live |
 | A guest books and pays online | Not possible: no payment provider (B2) |
-| Background work runs | Pass for the demo: an Upstash QStash Free schedule calls `POST /api/internal/cycle` every 2 minutes. On 11 Nov the Production API deployment from `main` (`9767215`) was READY; unsigned POST returned 401; QStash deliveries returned 200; API runtime logs showed `POST /v1/internal/cycle` at 18:38 and 18:40 UTC, with no `Scheduled pass:` errors. One accidentally duplicated schedule was paused, leaving one active. Response count fields were not exposed by QStash's log view |
+| Background work runs | Pass for the demo: an Upstash QStash Free schedule calls `POST /api/internal/cycle` every 10 minutes (every 2 minutes on 11 Nov). On 11 Nov the Production API deployment from `main` (`9767215`) was READY; unsigned POST returned 401; QStash deliveries returned 200; API runtime logs showed `POST /v1/internal/cycle` at 18:38 and 18:40 UTC, with no `Scheduled pass:` errors. One accidentally duplicated schedule was paused, leaving one active. Response count fields were not exposed by QStash's log view |
 
 On Preview (synthetic data), the full staff lifecycle was checked live on 9 November: Auth0 sign-in with MFA,
 reservation create, change and cancel, history kept after reload.
@@ -113,7 +113,7 @@ reservation create, change and cancel, history kept after reload.
 | Provisioning a hotel | Tested tool, operator-run |
 | Staff onboarding | Missing (B5) |
 | Platform administration (`platform.stayops.co.in`) | Not built: no operator console, billing, entitlements, data export or offboarding |
-| Background work for many hotels | Built per tenant and property in `runCycle`; called every 2 minutes by QStash Free in Production. An always-on worker host is still absent (B3) |
+| Background work for many hotels | Built per tenant and property in `runCycle`; called every 10 minutes by QStash Free in Production. An always-on worker host is still absent (B3) |
 
 ## 8. Channel integration readiness
 

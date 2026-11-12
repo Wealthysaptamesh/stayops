@@ -5,7 +5,7 @@ const urls = testDatabaseUrls();
 
 export default defineConfig({
   test: {
-    include: ['packages/*/test/**/*.test.ts', 'apps/api/test/**/*.test.ts', 'apps/worker/test/**/*.test.ts', 'apps/hotel-web/test/**/*.test.ts'],
+    include: ['packages/*/test/**/*.test.ts', 'apps/api/test/**/*.test.ts', 'apps/worker/test/**/*.test.ts', 'apps/hotel-web/test/**/*.test.ts', 'apps/manager-web/test/**/*.test.ts'],
     exclude: ['**/node_modules/**', '**/.next/**'],
     globalSetup: ['./test-support/global-setup.ts'],
     testTimeout: 30_000,
