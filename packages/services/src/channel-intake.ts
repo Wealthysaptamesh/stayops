@@ -6,11 +6,13 @@
  * A provider's revision IDs carry no order, but its feed is read oldest first. So each room's revision is numbered
  * after the last one stored for that room, and the existing rule (a newer revision always wins) holds.
  */
-import type { ChannelAdapter, InboundRevision, InboundRoom } from '@stayops/adapters';
-import { schema, withTenant, type Tx } from '@stayops/db';
+import { aiosellRevision, type ChannelAdapter, type InboundRevision, type InboundRoom } from '@stayops/adapters';
+import { safeErrorMessage, schema, withTenant, type Tx } from '@stayops/db';
 import { and, desc, eq, inArray, like, sql } from 'drizzle-orm';
+import { processReceivedChannelEvents } from './access';
 import type { Ctx } from './context';
 import { openException, receiveChannelEventTx, type ChannelStay } from './distribution';
+import { notFound } from './errors';
 
 /** Connections whose bookings are still read. A paused connection stops publishing, never receiving. */
 const RECEIVING = ['live', 'degraded', 'paused', 'validating'] as const;
@@ -100,6 +102,35 @@ async function storeRevision(ctx: Ctx, connection: Connection, revision: Inbound
     }
     return stored;
   });
+}
+
+/** The answers Aiosell's documentation shows a PMS giving. */
+const AIOSELL_REPLY = { new: 'Reservation Updated Successfully', modified: 'Reservation Modified Successfully', cancelled: 'Reservation Cancelled Successfully' } as const;
+
+/**
+ * A booking Aiosell posted to this hotel's connection. It is stored exactly as a polled revision is, so a repeated
+ * delivery is stored once, then applied at once, so the room stops selling on other channels without waiting for the
+ * next scheduled pass. If applying fails, the booking stays received and the next pass applies it.
+ * A body that names another hotel is refused as if this connection did not exist.
+ */
+export async function receiveAiosellBooking(ctx: Ctx, input: { connectionId: string; rawBody: string }): Promise<{ stored: number; message: string }> {
+  const [connection] = await withTenant(ctx.db, ctx.tenantId, (tx) => tx.select().from(schema.channelConnections).where(eq(schema.channelConnections.id, input.connectionId)));
+  if (!connection || connection.provider !== 'aiosell' || !connection.externalRef) throw notFound('Connection');
+  let named: unknown = connection.externalRef;
+  try {
+    named = (JSON.parse(input.rawBody) as { hotelCode?: unknown } | null)?.hotelCode;
+  } catch {
+    // Not JSON: it cannot name a hotel, and it is kept for a person as an unreadable booking.
+  }
+  if (named === undefined || named === null || String(named) !== connection.externalRef) throw notFound('Connection');
+  const revision = aiosellRevision(input.rawBody);
+  const stored = await storeRevision(ctx, connection, revision);
+  try {
+    await processReceivedChannelEvents(ctx, connection.propertyId);
+  } catch (err) {
+    console.error(`Aiosell booking stored; applying it waits for the next pass: ${safeErrorMessage(err)}`);
+  }
+  return { stored, message: AIOSELL_REPLY[revision.status] };
 }
 
 /**

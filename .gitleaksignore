@@ -1,0 +1,5 @@
+# Reviewed findings that are not credentials. Each line is a gitleaks fingerprint: commit:file:rule:line.
+# Add a line only after checking the value is test data; never for anything that was or could be a real secret.
+
+# A made-up shared secret for the Aiosell booking-address test, replaced in the next commit by a value built at run time.
+6711b5315847a0a433474ea942587e36971323cb:apps/api/test/aiosell-webhook.test.ts:generic-api-key:13

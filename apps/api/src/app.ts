@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { AccessGuard, CONFIG, paymentProviderOf, RATE_LIMITER, type ApiConfig } from './access';
 import { AuthController, DevAuthController, OIDC_SERVICE, OidcController } from './auth.controller';
 import { ApiExceptionFilter } from './errors';
+import { AiosellController } from './aiosell.controller';
 import { InternalController } from './internal.controller';
 import { OidcService } from './oidc';
 import { PropertyController } from './property.controller';
@@ -33,6 +34,8 @@ class AppModule {
         ...(simulators ? [SimulatorController, SimulatorWebhooksController] : []),
         // The scheduled pass exists only where a scheduler's signing keys are configured.
         ...(config.scheduledPass ? [InternalController] : []),
+        // Aiosell's booking address exists only where its shared secret is configured.
+        ...(config.aiosell ? [AiosellController] : []),
       ],
       providers: [
         { provide: CONFIG, useValue: config },
