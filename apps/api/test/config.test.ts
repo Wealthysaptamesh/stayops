@@ -129,3 +129,15 @@ describe('the background-work scheduler', () => {
     expect(() => loadApiEnvironment(production({ QSTASH_NEXT_SIGNING_KEY: 'sig_next' }))).toThrow(/QSTASH_CURRENT_SIGNING_KEY/);
   });
 });
+
+describe('the Aiosell booking address', () => {
+  it('is off unless its shared secret is set, and takes a strong one', () => {
+    expect(loadApiEnvironment(production()).aiosell).toBeUndefined();
+    expect(loadApiEnvironment(production({ AIOSELL_WEBHOOK_SECRET: strong('aiosell') })).aiosell).toEqual({ webhookSecret: strong('aiosell') });
+  });
+
+  it('refuses a placeholder or weak secret', () => {
+    expect(() => loadApiEnvironment(production({ AIOSELL_WEBHOOK_SECRET: 'REPLACE_ME' }))).toThrow(/AIOSELL_WEBHOOK_SECRET/);
+    expect(() => loadApiEnvironment(production({ AIOSELL_WEBHOOK_SECRET: 'short' }))).toThrow(/AIOSELL_WEBHOOK_SECRET/);
+  });
+});

@@ -41,8 +41,10 @@ const app = await createApp({
   rateLimitScale: env.rateLimitScale,
   holdLimits: env.holdLimits,
   ...(env.scheduledPass ? { scheduledPass: env.scheduledPass, channelAdapters: channelAdaptersFrom(process.env) } : {}),
+  ...(env.aiosell ? { aiosell: env.aiosell } : {}),
 });
 if (env.scheduledPass) console.log('Background work runs when the signed scheduler calls /v1/internal/cycle.');
+if (env.aiosell) console.log('Aiosell bookings are received at /v1/channels/aiosell/<connection>/reservations.');
 const appMs = lap();
 await app.listen(env.port, env.host);
 const listenMs = lap();

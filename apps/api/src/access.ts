@@ -35,6 +35,8 @@ export interface ApiConfig {
   scheduledPass?: { signingKeys: string[]; destinationUrl: string; onlyTenants?: string[] };
   /** Channel connectors for the scheduled pass. Defaults to the simulator only. */
   channelAdapters?: import('@stayops/services').ChannelAdapters;
+  /** Aiosell posts bookings to /v1/channels/aiosell/:connectionId/reservations with this shared secret. */
+  aiosell?: { webhookSecret: string };
 }
 
 export const CONFIG = Symbol('CONFIG');

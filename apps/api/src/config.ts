@@ -23,6 +23,8 @@ export interface ApiEnvironment {
   oidc?: OidcSettings;
   /** Background work run by a signed scheduler (Upstash QStash). Off unless QSTASH_CURRENT_SIGNING_KEY is set. */
   scheduledPass?: { signingKeys: string[]; destinationUrl: string };
+  /** Bookings posted by Aiosell, the channel manager. Off unless AIOSELL_WEBHOOK_SECRET is set. */
+  aiosell?: { webhookSecret: string };
 }
 
 /**
@@ -108,5 +110,6 @@ export function loadApiEnvironment(env: NodeJS.ProcessEnv): ApiEnvironment {
     holdLimits: { perClient: Math.ceil(3 * rateLimitScale), shareOfRooms: Math.min(1, 0.5 * rateLimitScale) },
     oidc: identityProvider === 'oidc' ? oidcSettings(env, production) : undefined,
     scheduledPass: scheduledPassSettings(env, production),
+    aiosell: env.AIOSELL_WEBHOOK_SECRET ? { webhookSecret: assertUsableSecret('AIOSELL_WEBHOOK_SECRET', env.AIOSELL_WEBHOOK_SECRET) } : undefined,
   };
 }

@@ -41,5 +41,8 @@ other sites. Until it is, the same room can be sold twice. Keep the number of si
 
 ## When there is money to spend
 
-A channel manager connection removes the manual work: StayOps already has a tested Channex connector (ADR 0007),
-which costs about US$7 a hotel a month once live. Its staging sandbox is free for testing.
+A channel manager connection removes the manual work. For one hotel, StayOps has an Aiosell connector (ADR 0008):
+Aiosell's pricing page lists ₹1,200 a month for 11 to 30 rooms and a ₹3,500 setup fee (read 13 November 2026;
+confirm in writing). StayOps also has a Channex connector (ADR 0007), but Channex charges a US$130 monthly platform
+fee plus US$7 a hotel, about US$137 a month for one hotel, so it suits StayOps once it serves many hotels. Its
+staging server is free for testing.
