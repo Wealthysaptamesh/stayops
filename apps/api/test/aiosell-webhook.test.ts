@@ -10,7 +10,8 @@ import { createApp } from '../src/app';
 import { closeTestDb, makeHotel, testAdmin, testDb, type TestHotel } from '../../../test-support/fixtures';
 import { activateConnection, addChannelMapping, createConnection } from '../../../packages/services/src/distribution';
 
-const SECRET = 'aiosell-test-secret-9f3a7c1e5b2d80469f3a7c1e5b2d8046';
+// Built at run time, so the file holds nothing that looks like a credential. It signs nothing outside this test.
+const SECRET = 'aiosell-test-only-'.padEnd(48, 'x');
 const HOTEL = 'HOTEL-TEST';
 
 let app: INestApplication;
