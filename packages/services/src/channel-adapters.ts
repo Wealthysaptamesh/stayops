@@ -16,23 +16,24 @@ const AIOSELL_DEFAULT_URL = 'https://live.aiosell.com/api/v2/cm';
 interface AdapterSettings {
   CHANNEX_BASE_URL?: string;
   CHANNEX_API_KEY?: string;
-  /** The path segment Aiosell assigns to StayOps as a PMS partner. Aiosell is off without it. */
+  /** The partner ID Aiosell assigns to StayOps as a PMS partner. Aiosell is off without it. */
   AIOSELL_PARTNER_ID?: string;
   AIOSELL_BASE_URL?: string;
-  /** Aiosell's documentation names no authentication scheme. When Aiosell issues a key, these say which header carries it. */
-  AIOSELL_API_KEY?: string;
-  AIOSELL_API_KEY_HEADER?: string;
+  /** The Basic Auth login Aiosell issues with the partner ID. Aiosell requires it on every call. */
+  AIOSELL_USERNAME?: string;
+  AIOSELL_PASSWORD?: string;
 }
 
-function aiosellClientFrom(env: AdapterSettings): AiosellClient | null {
+/** Aiosell's client from settings, or null when Aiosell is off. Exported for the connect script. */
+export function aiosellClientFrom(env: AdapterSettings): AiosellClient | null {
   const partnerId = env.AIOSELL_PARTNER_ID?.trim();
   if (!partnerId) return null;
   const baseUrl = env.AIOSELL_BASE_URL?.trim() || AIOSELL_DEFAULT_URL;
   if (!AIOSELL_URL.test(baseUrl)) throw new Error(`AIOSELL_BASE_URL must be ${AIOSELL_DEFAULT_URL}`);
-  const key = env.AIOSELL_API_KEY?.trim();
-  const header = env.AIOSELL_API_KEY_HEADER?.trim();
-  if (key && !header) throw new Error('AIOSELL_API_KEY is set without AIOSELL_API_KEY_HEADER, the header Aiosell reads it from');
-  return new AiosellClient({ baseUrl, partnerId, ...(key && header ? { headers: { [header]: key } } : {}) });
+  const username = env.AIOSELL_USERNAME?.trim();
+  const password = env.AIOSELL_PASSWORD;
+  if (!username || !password) throw new Error('AIOSELL_PARTNER_ID is set without AIOSELL_USERNAME and AIOSELL_PASSWORD, the Basic Auth login Aiosell requires');
+  return new AiosellClient({ baseUrl, partnerId, credentials: { username, password } });
 }
 
 export interface ChannelAdapters {

@@ -92,15 +92,67 @@ describe('when Aiosell cannot be reached or refuses', () => {
     expect(await outcome(new Error('socket hang up'))).toEqual({ state: 'failed', error: 'Aiosell gave no answer (network error or timeout). It will be retried.' });
   });
 
-  it('sends the headers it is configured with', async () => {
+  it('signs every call with HTTP Basic Auth, as Aiosell requires', async () => {
     const calls: Array<Record<string, string>> = [];
     const fetch = (async (_url: string, init: RequestInit) => {
       calls.push(init.headers as Record<string, string>);
       return new Response(JSON.stringify({ success: true }), { status: 200 });
     }) as unknown as typeof globalThis.fetch;
-    const client = new AiosellClient({ baseUrl: BASE, partnerId: 'stayops', headers: { 'X-Example': 'configured' }, fetch });
+    const client = new AiosellClient({ baseUrl: BASE, partnerId: 'stayops', credentials: { username: 'stayops', password: 'test-only' }, fetch });
     await new AiosellChannelAdapter(client, 'CITYCROWN').publishRates([{ externalRoomId: 'CLAC', externalRateId: 'CLAC-BAR', date: '2026-11-20', amountMinor: 100 }]);
-    expect(calls[0]).toMatchObject({ 'X-Example': 'configured', 'Content-Type': 'application/json' });
+    expect(calls[0]).toMatchObject({ Authorization: `Basic ${Buffer.from('stayops:test-only').toString('base64')}`, 'Content-Type': 'application/json' });
+  });
+});
+
+describe('when Aiosell accepts a call but ignores part of it', () => {
+  // Aiosell's sandbox answers {"success": true} with a warning, and stores nothing, for a code it does not know,
+  // including a known code in the wrong case. Counting that as accepted would fail silently.
+  it('reports the update as failed, naming what Aiosell ignored', async () => {
+    const { client } = stand(() => ({ status: 200, body: { success: true, warnings: ['INVALID_ROOM_CODE : DXAC', 'INVALID_RATEPLAN_CODE : DXAC-BAR'], message: 'Request Received Successfully' } }));
+    const result = await new AiosellChannelAdapter(client, 'CITYCROWN').publishRates([{ externalRoomId: 'DXAC', externalRateId: 'DXAC-BAR', date: '2026-11-20', amountMinor: 100 }]);
+    expect(result).toEqual({ state: 'failed', error: 'Aiosell ignored part of the update: INVALID_ROOM_CODE : DXAC; INVALID_RATEPLAN_CODE : DXAC-BAR' });
+  });
+
+  it('accepts a reply whose warnings list is empty', async () => {
+    const { client } = stand(() => ({ status: 200, body: { success: true, warnings: [], message: 'Inventory Updated Successfully' } }));
+    expect(await new AiosellChannelAdapter(client, 'CITYCROWN').publishAvailability([{ externalRoomId: 'dxac', date: '2026-11-20', available: 1, stopSell: false }])).toEqual({ state: 'accepted' });
+  });
+});
+
+describe("reading a hotel's codes from Aiosell", () => {
+  const details = {
+    hotel_id: 'CITYCROWN',
+    rooms: [
+      { room_id: 'dxac', room_name: 'Deluxe AC', active: true, rateplans: [{ rateplan_id: 'dxac-s-ep', occupancy: 1 }, { rateplan_id: 'dxac-d-ep', occupancy: 2 }] },
+      { room_id: 'clac', room_name: 'Classic AC', active: true, rateplans: [{ rateplan_id: 'clac-d-ep', occupancy: 2 }] },
+    ],
+  };
+
+  it('asks for the property details with the partner ID, and returns each room with its rate plan codes', async () => {
+    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, method: String(init.method), headers: init.headers as Record<string, string> });
+      return new Response(JSON.stringify(details), { status: 200 });
+    }) as unknown as typeof globalThis.fetch;
+    const client = new AiosellClient({ baseUrl: BASE, partnerId: 'stayops', credentials: { username: 'u', password: 'p' }, fetch });
+    expect(await client.propertyDetails('CITYCROWN')).toEqual({
+      ok: true,
+      rooms: [
+        { roomCode: 'dxac', name: 'Deluxe AC', rateplanCodes: ['dxac-s-ep', 'dxac-d-ep'] },
+        { roomCode: 'clac', name: 'Classic AC', rateplanCodes: ['clac-d-ep'] },
+      ],
+    });
+    expect(calls[0]).toMatchObject({ url: `${BASE}/property_details/CITYCROWN?partnerId=stayops`, method: 'GET' });
+    expect(calls[0]!.headers.Authorization).toMatch(/^Basic /);
+  });
+
+  it('reports a refusal or an answer without rooms', async () => {
+    const answering = (status: number, body: unknown) =>
+      new AiosellClient({ baseUrl: BASE, partnerId: 'stayops', fetch: (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof globalThis.fetch });
+    expect(await answering(400, { message: 'Invalid credentials' }).propertyDetails('CITYCROWN')).toEqual({ ok: false, error: 'Aiosell answered 400: Invalid credentials' });
+    expect(await answering(200, { hotel_id: 'CITYCROWN' }).propertyDetails('CITYCROWN')).toEqual({ ok: false, error: 'Aiosell listed no rooms for hotel CITYCROWN' });
+    // Aiosell's sandbox answers a wrong login with 400, not 401.
+    expect(await answering(400, { message: 'Authentication Required!' }).propertyDetails('CITYCROWN')).toEqual({ ok: false, error: 'Aiosell refused the credentials (400). Check the Aiosell settings.' });
   });
 });
 
@@ -169,6 +221,18 @@ describe('reading a booking Aiosell sends', () => {
     expect(aiosellRevision(JSON.stringify(booking({ bookingId: '' }))).problem).toMatch(/bookingId/);
     expect(aiosellRevision(JSON.stringify(booking({ rooms: [{ ...booking().rooms[0], prices: [{ date: '2026-11-20', sellRate: 'two thousand' }] }] }))).problem).toBeDefined();
     expect(aiosellRevision('not json').problem).toMatch(/JSON/);
+  });
+
+  it('never keeps the card details Aiosell may send, whether or not the booking can be read', () => {
+    const creditCard = { cardNumber: 'ENCRYPTED-CARD-NUMBER', cvv: 'ENCRYPTED-CVV', expiry: 'ENCRYPTED-EXPIRY', cardHolderName: 'ENCRYPTED-NAME', cardType: 'ENCRYPTED-TYPE' };
+    const odd = aiosellRevision(JSON.stringify(booking({ creditCard, amount: { amountAfterTax: 4500, amountBeforeTax: 4300, tax: 200, currency: 'INR' } })));
+    expect(odd.problem).toBeDefined();
+    const readable = aiosellRevision(JSON.stringify(booking({ creditCard })));
+    expect(readable.problem).toBeUndefined();
+    for (const r of [odd, readable]) {
+      expect(JSON.stringify(r)).not.toContain('ENCRYPTED');
+      expect(JSON.stringify(r)).not.toContain('creditCard');
+    }
   });
 
   it('keeps the guest address out of what it stores for a person to check', () => {

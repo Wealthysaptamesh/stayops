@@ -652,11 +652,13 @@ async function buildDesired(tx: Tx, ctx: Ctx, connectionId: string, kind: string
         WHERE tenant_id = ${ctx.tenantId}::uuid AND stay_date >= ${from}::date AND stay_date < ${to}::date
           AND room_type_id = ANY(${sql.param(mappings.map((m) => m.roomTypeId))}::uuid[]) AND rate_plan_id = ANY(${sql.param(mappings.map((m) => m.ratePlanId))}::uuid[])`),
     );
+    // One StayOps rate can go out under several provider plans: Aiosell has one plan per occupancy (dxac-s-ep, dxac-d-ep).
     return {
-      rates: rates.flatMap((r) => {
-        const mapping = mappings.find((m) => m.roomTypeId === r.room_type_id && m.ratePlanId === r.rate_plan_id);
-        return mapping ? [{ externalRoomId: mapping.externalRoomId, externalRateId: mapping.externalRateId, date: String(r.stay_date).slice(0, 10), amountMinor: r.amount_minor }] : [];
-      }),
+      rates: rates.flatMap((r) =>
+        mappings
+          .filter((m) => m.roomTypeId === r.room_type_id && m.ratePlanId === r.rate_plan_id)
+          .map((m) => ({ externalRoomId: m.externalRoomId, externalRateId: m.externalRateId, date: String(r.stay_date).slice(0, 10), amountMinor: r.amount_minor })),
+      ),
     };
   }
   const availability: Array<{ externalRoomId: string; date: string; available: number; stopSell: boolean }> = [];

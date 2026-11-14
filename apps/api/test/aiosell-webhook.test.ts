@@ -37,9 +37,13 @@ const booking = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const post = (target: INestApplication, body: unknown, secret: string | null = SECRET, id = connectionId) => {
+// Aiosell signs each booking post with HTTP Basic Auth; StayOps gives it the user "aiosell" and the shared secret.
+const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
+
+const post = (target: INestApplication, body: unknown, secret: string | null = SECRET, id = connectionId, authorization?: string) => {
   const r = request(target.getHttpServer()).post(`/v1/channels/aiosell/${id}/reservations`).set('Content-Type', 'application/json');
-  return (secret ? r.set('Authorization', `Bearer ${secret}`) : r).send(JSON.stringify(body));
+  const header = authorization ?? (secret ? basic('aiosell', secret) : null);
+  return (header ? r.set('Authorization', header) : r).send(JSON.stringify(body));
 };
 
 const one = async <T>(sql: string, params: unknown[]) => (await testAdmin().query(sql, params)).rows[0] as T;
@@ -68,9 +72,12 @@ afterAll(async () => {
 });
 
 describe('bookings Aiosell posts', () => {
-  it('refuses a call without the shared secret, or with another one', async () => {
+  it('refuses a call without the shared secret, with another one, for another user, or not as Basic Auth', async () => {
     expect((await post(app, booking(), null)).status).toBe(401);
     expect((await post(app, booking(), 'someone-elses-secret')).status).toBe(401);
+    expect((await post(app, booking(), SECRET, connectionId, basic('someone', SECRET))).status).toBe(401);
+    expect((await post(app, booking(), SECRET, connectionId, `Bearer ${SECRET}`)).status).toBe(401);
+    expect((await post(app, booking(), SECRET, connectionId, 'Basic not-base64!')).status).toBe(401);
   });
 
   it('books the room at once and answers as Aiosell expects', async () => {
