@@ -25,17 +25,21 @@ describe('choosing a channel connector', () => {
     expect(() => channelAdaptersFrom({}).adapterFor(connection({ provider: 'booking.com' }))).toThrow(/No adapter is installed/);
   });
 
+  const aiosell = { AIOSELL_PARTNER_ID: 'stayops', AIOSELL_USERNAME: 'stayops', AIOSELL_PASSWORD: 'test-only' };
+
   it('gives an Aiosell connection its own hotel code, when Aiosell is configured', () => {
-    const { adapterFor, description } = channelAdaptersFrom({ AIOSELL_PARTNER_ID: 'stayops', AIOSELL_API_KEY: 'k', AIOSELL_API_KEY_HEADER: 'X-Api-Key' });
+    const { adapterFor, description } = channelAdaptersFrom(aiosell);
     expect(adapterFor(connection({ provider: 'aiosell', externalRef: 'CITYCROWN' }))).toBeInstanceOf(AiosellChannelAdapter);
     expect(description).toBe('simulator, Aiosell at live.aiosell.com');
   });
 
-  it('fails visibly for Aiosell without settings or a hotel code, and refuses half-given credentials or another address', () => {
+  it('fails visibly for Aiosell without settings or a hotel code, and refuses missing credentials or another address', () => {
     expect(() => channelAdaptersFrom({}).adapterFor(connection({ provider: 'aiosell', externalRef: 'CITYCROWN' }))).toThrow(/Aiosell is not configured/);
-    expect(() => channelAdaptersFrom({ AIOSELL_PARTNER_ID: 'stayops' }).adapterFor(connection({ provider: 'aiosell' }))).toThrow(/no Aiosell hotel code/);
-    expect(() => channelAdaptersFrom({ AIOSELL_PARTNER_ID: 'stayops', AIOSELL_API_KEY: 'k' })).toThrow(/AIOSELL_API_KEY_HEADER/);
-    expect(() => channelAdaptersFrom({ AIOSELL_PARTNER_ID: 'stayops', AIOSELL_BASE_URL: 'https://example.com/api/v2/cm' })).toThrow(/AIOSELL_BASE_URL/);
+    expect(() => channelAdaptersFrom(aiosell).adapterFor(connection({ provider: 'aiosell' }))).toThrow(/no Aiosell hotel code/);
+    // Aiosell signs every call with Basic Auth, so a partner ID without both halves of the login is a mistake.
+    expect(() => channelAdaptersFrom({ AIOSELL_PARTNER_ID: 'stayops' })).toThrow(/AIOSELL_USERNAME and AIOSELL_PASSWORD/);
+    expect(() => channelAdaptersFrom({ AIOSELL_PARTNER_ID: 'stayops', AIOSELL_USERNAME: 'stayops' })).toThrow(/AIOSELL_USERNAME and AIOSELL_PASSWORD/);
+    expect(() => channelAdaptersFrom({ ...aiosell, AIOSELL_BASE_URL: 'https://example.com/api/v2/cm' })).toThrow(/AIOSELL_BASE_URL/);
   });
 
   it('refuses a Channex address that is not one of its two API servers', () => {

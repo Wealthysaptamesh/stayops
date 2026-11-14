@@ -1,10 +1,9 @@
 /**
  * Aiosell (aiosell.com), an Indian channel manager. StayOps sends it rates and availability; Aiosell carries them to
  * MakeMyTrip, Goibibo, Booking.com, Agoda, Airbnb and the others, and posts each booking they take back to StayOps.
- * Built from Aiosell's public PMS API documentation (support.aiosell.com, "API Documentation") and tested against a
- * stand-in for it. The documentation leaves open how calls are authenticated, whether date ranges include the end
- * date, and how retries behave, so this sends one date per update and takes its headers from configuration.
- * Passing these tests is not a check against Aiosell itself. See docs/decisions/0008-aiosell.md.
+ * Follows Aiosell's API documentation (apidocs.aiosell.com): HTTP Basic Auth on every call, room and rate plan codes
+ * exactly as the property details call returns them (they are case-sensitive), and at most 40 calls a minute per
+ * hotel. Checked against Aiosell's sandbox hotel on 14 November 2026. See docs/decisions/0008-aiosell.md.
  */
 import { createHash } from 'node:crypto';
 import type { AvailabilityPush, ChannelAdapter, ChannelCapabilities, InboundRevision, InboundRoom, PublishResult, RatePush } from './channel';
@@ -13,17 +12,24 @@ import { decimalToMinor } from './channex';
 export interface AiosellOptions {
   /** https://live.aiosell.com/api/v2/cm */
   baseUrl: string;
-  /** The path segment Aiosell assigns to a PMS partner (its documentation shows "sample-pms"). */
+  /** The partner ID Aiosell assigns to a PMS at onboarding (its sandbox uses "sample-pms"). */
   partnerId: string;
-  /** Whatever authentication Aiosell assigns. Its documentation does not name a scheme. */
-  headers?: Record<string, string>;
+  /** The Basic Auth login Aiosell issues to the partner. */
+  credentials?: { username: string; password: string };
   fetch?: typeof globalThis.fetch;
   timeoutMs?: number;
 }
 
 type Reply = { ok: true } | { ok: false; error: string };
 
-/** Dates per call. Aiosell documents no limit; this keeps each call small. */
+/** One Aiosell room type with its rate plans, as the property details call lists them. */
+export interface AiosellRoom {
+  roomCode: string;
+  name: string;
+  rateplanCodes: string[];
+}
+
+/** Dates per call: one call carries a month, so a year is twelve calls, well inside 40 a minute. */
 const DATES_PER_CALL = 31;
 
 export class AiosellClient {
@@ -37,32 +43,71 @@ export class AiosellClient {
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
-  /** Never throws. A failed call comes back as `ok: false` with a message that names no credential. */
-  async post(kind: 'update' | 'update-rates', body: unknown): Promise<Reply> {
+  private headers(): Record<string, string> {
+    const c = this.options.credentials;
+    return {
+      ...(c ? { Authorization: `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}` } : {}),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+  }
+
+  /** Never throws. The body comes back parsed, or a message that names no credential. */
+  private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ ok: true; parsed: Record<string, unknown> } | { ok: false; error: string }> {
     let res: Response;
     try {
-      res = await this.fetch(`${this.baseUrl}/${kind}/${encodeURIComponent(this.options.partnerId)}`, {
-        method: 'POST',
-        headers: { ...this.options.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(body),
+      res = await this.fetch(`${this.baseUrl}/${path}`, {
+        method,
+        headers: this.headers(),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch {
       return { ok: false, error: 'Aiosell gave no answer (network error or timeout). It will be retried.' };
     }
-    let parsed: { success?: unknown; message?: unknown } = {};
+    let parsed: Record<string, unknown>;
     try {
-      parsed = JSON.parse((await res.text()) || '{}') as typeof parsed;
+      const value: unknown = JSON.parse((await res.text()) || '{}');
+      parsed = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
     } catch {
       parsed = {};
     }
     const message = typeof parsed.message === 'string' && parsed.message.trim() ? parsed.message.trim() : undefined;
-    if (res.status === 401 || res.status === 403) return { ok: false, error: `Aiosell refused the credentials (${res.status}). Check the Aiosell settings.` };
+    // Aiosell answers a wrong login with 400 "Authentication Required!" rather than 401.
+    const refused = res.status === 401 || res.status === 403 || (res.status === 400 && /authenticat/i.test(message ?? ''));
+    if (refused) return { ok: false, error: `Aiosell refused the credentials (${res.status}). Check the Aiosell settings.` };
     if (res.status === 429) return { ok: false, error: 'Aiosell rate limit reached (429). It will be retried.' };
     if (!res.ok) return { ok: false, error: `Aiosell answered ${res.status}${message ? `: ${message}` : ''}` };
+    return { ok: true, parsed };
+  }
+
+  /** Never throws. A failed call comes back as `ok: false` with a message that names no credential. */
+  async post(kind: 'update' | 'update-rates', body: unknown): Promise<Reply> {
+    const reply = await this.call('POST', `${kind}/${encodeURIComponent(this.options.partnerId)}`, body);
+    if (!reply.ok) return reply;
+    const { parsed } = reply;
+    const message = typeof parsed.message === 'string' && parsed.message.trim() ? parsed.message.trim() : undefined;
     // Aiosell reports the outcome in the body: {"success": true, "message": "... Updated Successfully"}.
     if (parsed.success !== true) return { ok: false, error: `Aiosell refused the update: ${message ?? 'no reason given'}` };
+    // An unknown room or rate plan code, including a known one in the wrong case, still answers "success": true, with
+    // a warning such as "INVALID_ROOM_CODE : DXAC", and stores nothing for it.
+    const warnings = Array.isArray(parsed.warnings) ? parsed.warnings.map((w) => String(w).trim()).filter(Boolean) : [];
+    if (warnings.length) return { ok: false, error: `Aiosell ignored part of the update: ${warnings.join('; ')}` };
     return { ok: true };
+  }
+
+  /** The hotel's room types and rate plans, with the exact codes every other call must use. Never throws. */
+  async propertyDetails(hotelCode: string): Promise<{ ok: true; rooms: AiosellRoom[] } | { ok: false; error: string }> {
+    const reply = await this.call('GET', `property_details/${encodeURIComponent(hotelCode)}?partnerId=${encodeURIComponent(this.options.partnerId)}`);
+    if (!reply.ok) return reply;
+    const rooms = list(reply.parsed.rooms).map(obj).flatMap((r): AiosellRoom[] => {
+      const roomCode = str(r.room_id);
+      if (!roomCode) return [];
+      const rateplanCodes = list(r.rateplans).map((p) => str(obj(p).rateplan_id)).filter((c): c is string => Boolean(c));
+      return [{ roomCode, name: str(r.room_name) ?? roomCode, rateplanCodes }];
+    });
+    if (!rooms.length) return { ok: false, error: `Aiosell listed no rooms for hotel ${hotelCode}` };
+    return { ok: true, rooms };
   }
 }
 
@@ -178,7 +223,7 @@ function read(body: Json, revisionId: string): InboundRevision {
  * Reads the body of one reservation post from Aiosell. Aiosell sends no revision ID, so a delivery is identified by the
  * hash of its exact body: a repeated delivery is recognised and stored once, and any change is a new revision.
  * A booking that cannot be read comes back with `problem` set, so it goes to a person instead of being lost; the
- * guest's address is left out of what is kept for that person.
+ * guest's address and contact details, and any card details Aiosell sends, are left out of what is kept for that person.
  */
 export function aiosellRevision(rawBody: string): InboundRevision {
   const revisionId = `aiosell:${createHash('sha256').update(rawBody).digest('hex').slice(0, 32)}`;
@@ -191,7 +236,9 @@ export function aiosellRevision(rawBody: string): InboundRevision {
   try {
     return read(body, revisionId);
   } catch (err) {
-    const { guest, ...rest } = body;
+    // `creditCard` is card data, encrypted by Aiosell when an OTA shares it. StayOps takes no card payments from it and
+    // never stores it.
+    const { guest, creditCard: _card, ...rest } = body;
     const g = obj(guest);
     return {
       revisionId,

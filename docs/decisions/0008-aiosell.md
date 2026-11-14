@@ -1,7 +1,8 @@
 # 0008: Aiosell as the channel manager for a single hotel
 
-Date: 13 November 2026. Status: accepted by the owner (Aiosell chosen); connector built and merged, not yet tested against
-Aiosell. A trial account exists; StayOps is not yet registered as an Aiosell partner.
+Date: 13 November 2026, updated 14 November 2026. Status: accepted by the owner (Aiosell chosen). The connector is merged
+and its rate, availability and code handling has been checked against Aiosell's sandbox hotel. The booking webhook is not
+yet tested against Aiosell. A trial account exists; StayOps is not yet registered as an Aiosell partner.
 
 ## Context
 
@@ -10,24 +11,30 @@ is built and works on its staging server, but its pricing page lists a US$130 mo
 about US$137 a month for one hotel, and the page itself advises a single hotel to buy a channel manager directly.
 Aiosell is an Indian channel manager whose pricing page lists Basic CM at ₹1,200 a month for 11 to 30 rooms
 (another table on the same page says US$15 or US$20), a ₹3,500 one-time setup fee and a 15-day trial. It publishes a
-PMS API (support.aiosell.com, "API Documentation") and a guide for enabling it on MakeMyTrip and Goibibo.
-Prices were read on 13 November 2026 and must be confirmed in writing.
+PMS API (support.aiosell.com, "API Documentation", and since then a fuller site, apidocs.aiosell.com) and a guide for
+enabling it on MakeMyTrip and Goibibo. Prices were read on 13 November 2026 and must be confirmed in writing.
 
 ## Decision
 
 - `packages/adapters/src/aiosell.ts` implements `ChannelAdapter`. The queue, supersede, retry and duplicate-booking
   logic in `distribution.ts` is unchanged; the connector only translates, as Channex's does.
 - **Out**: availability to `POST /update/<partner id>`, rates to `POST /update-rates/<partner id>`, under
-  `https://live.aiosell.com/api/v2/cm`. One update per date (start and end on the same date), because the
-  documentation does not say whether `endDate` is inclusive. A stopped date is sent as availability 0. Rates go in
-  rupees (`amountMinor / 100`). At most 31 dates per call. A call is accepted only when Aiosell answers 2xx with
-  `"success": true`; anything else is `failed` and retried on the existing backoff, which is safe because updates set
-  values.
+  `https://live.aiosell.com/api/v2/cm`, each signed with HTTP Basic Auth. One update per date (start and end on the same
+  date); `endDate` is documented as inclusive, so ranges would also work, but per-date updates keep each value
+  explicit. A stopped date is sent as availability 0. Rates go in rupees (`amountMinor / 100`). At most 31 dates per
+  call, so a year is twelve calls per kind, inside Aiosell's limit of 40 calls a minute per hotel. A call is accepted
+  only when Aiosell answers 2xx with `"success": true` and no `warnings`: Aiosell answers "success" with a warning such
+  as `INVALID_ROOM_CODE : DXAC`, and stores nothing, for a code it does not know. Anything else is `failed` and retried
+  on the existing backoff, which is safe because updates set values. A wrong login is answered 400 "Authentication
+  Required!", which is reported as refused credentials.
 - **In**: Aiosell posts each booking to an address the PMS gives it. StayOps gives
   `https://app.stayops.co.in/api/channels/aiosell/<connection id>/reservations`, which the staff app forwards to the
-  protected API (`apps/api/src/aiosell.controller.ts`). The call must carry `Authorization: Bearer <AIOSELL_WEBHOOK_SECRET>`;
-  the route is registered only when that secret is set. The connection ID resolves the tenant through the existing
-  `app_resolve_connection` lookup; a body whose `hotelCode` is not the connection's is refused as not found.
+  protected API (`apps/api/src/aiosell.controller.ts`). Aiosell signs the post with HTTP Basic Auth, so the call must
+  carry the user `aiosell` and the password `AIOSELL_WEBHOOK_SECRET`; the route is registered only when that secret is
+  set. The connection ID resolves the tenant through the existing `app_resolve_connection` lookup; a body whose
+  `hotelCode` is not the connection's is refused as not found.
+- **Card data**: a booking post may carry a `creditCard` block, encrypted by Aiosell, when the OTA shares the guest's
+  card. StayOps takes no payment from it and never stores it, including in what it keeps for a person to check.
 - Aiosell sends no revision ID, so a delivery's revision is the SHA-256 of its exact body. A repeated delivery is
   stored once; any change is a new revision, numbered after the last one stored for that room, as for Channex.
   The booking key is `<channel>:<bookingId>`; rooms are keyed by position. A booking is applied as soon as it is
@@ -37,31 +44,57 @@ Prices were read on 13 November 2026 and must be confirmed in writing.
   `amountAfterTax` are treated as tax-inclusive and the hotel's tax rule splits them; prices that add up to
   `amountBeforeTax` are net. Anything else goes to a person as an exception, with the guest's address and contact
   details left out of what is kept.
-- **Setup**: `connectAiosell` (`scripts/aiosell-connect.ts`) records the connection with Aiosell's hotel code, maps each
-  room type by its code and each public rate plan as `<room code>-<plan code>`, and queues 365 days. Aiosell's PMS API
-  has no calls that create rooms or plans, so the script prints the codes for Aiosell's team to map. Aiosell has only
-  a live server, so the script always requires `--live-approved`.
-- **Settings**: `AIOSELL_PARTNER_ID` turns the connector on; `AIOSELL_BASE_URL` may only be the documented live
-  address; `AIOSELL_API_KEY` with `AIOSELL_API_KEY_HEADER` carries whatever credential Aiosell issues;
+- **Setup**: `connectAiosell` (`scripts/aiosell-connect.ts`) reads the hotel's room and rate plan codes from Aiosell's
+  property details call, records the connection with Aiosell's hotel code, maps each room type and public rate plan to
+  those exact codes, and queues 365 days. Aiosell's codes are case-sensitive and Aiosell makes one rate plan per
+  occupancy and meal plan (`dxac-s-ep`, `dxac-d-ep`), so StayOps never builds a code (`aiosell-codes.ts`): a room type
+  matches the Aiosell room with the same code or name apart from case, and a StayOps plan goes to each Aiosell plan for
+  its meal plan up to the room type's base occupancy, all at the same nightly rate. A hotel's only public plan is taken
+  as room only (`ep`); with several, `--meal-plans BAR=ep,BB=cp` says which is which. Plans for more guests than the base
+  occupancy are not sent, since they would need the extra-guest charge, and the script lists them. If any room type or
+  plan has no match, nothing is recorded. Aiosell has only a live server, so the script always requires `--live-approved`.
+- **Settings**: `AIOSELL_PARTNER_ID` turns the connector on and needs `AIOSELL_USERNAME` and `AIOSELL_PASSWORD`, the Basic
+  Auth login Aiosell issues with it; `AIOSELL_BASE_URL` may only be the documented live address;
   `AIOSELL_WEBHOOK_SECRET` (at least 32 characters) turns on the booking address. All are secrets or settings for the
   secret manager, never a tracked file.
 
-## Open questions for Aiosell (to settle before going live)
+## Questions for Aiosell
 
-1. How calls to Aiosell are authenticated, and the partner ID that replaces `sample-pms` in their examples. Aiosell has
-   to register StayOps as a partner first (see the findings below).
-2. Whether Aiosell can send an `Authorization` header to the booking address. Partly answered: a Reservation Out link
-   can carry an auth key ("Key-Type" and "Key value"). Still open: whether "Key-Type" is the header name, so that
-   `Authorization: Bearer <secret>` arrives as sent. If it can only call a plain URL, the secret must move into the
-   address, which then appears in Vercel's request logs, so that needs its own decision.
-3. Whether `endDate` is inclusive, and the limits on dates per call and calls per minute.
+Answered by apidocs.aiosell.com and the sandbox (14 November 2026):
+
+1. Authentication: HTTP Basic Auth on every call, both ways. The partner ID and login are issued at onboarding; the
+   sandbox uses partner `sample-pms` and a shared test login.
+2. The booking post carries `Authorization: Basic <base64(user:pass)>`, which the PMS checks.
+3. `endDate` is inclusive. The limit is 40 calls a minute per hotel, across all endpoints. No limit on dates per call is
+   documented.
+6. A sandbox hotel exists: `sandbox-pms`, with rooms `executive` and `suite`.
+8. Codes are case-sensitive: `EXECUTIVE` is ignored where `executive` is applied. A rate sent to a single-occupancy plan
+   does not set the double-occupancy plan, so each is sent.
+
+Still open, before going live:
+
 4. Whether nightly `sellRate` is before or after tax, how retries and ordering of booking posts work, and what status
    and body they expect on refusal.
 5. How a modification identifies the original booking, and whether rooms carry a stable ID.
-6. Whether a test hotel exists. Every documented endpoint is on `live.aiosell.com`.
 7. Whether the API fee (₹800 a month or US$10 on their page) applies to a single hotel with its own PMS.
-8. Whether room and rate plan codes are case-sensitive, and whether a rate sent to a hotel's single-occupancy plan also
-   sets its double-occupancy plan (see "Codes" below).
+9. The rate and inventory address Aiosell gives at onboarding. Its email says it will differ from the sandbox one, with
+   the same payloads; `AIOSELL_BASE_URL` accepts only `https://live.aiosell.com/api/v2/cm` until that address is known.
+
+## Sandbox test (14 November 2026)
+
+Run with StayOps' own adapter against `sandbox-pms`, with the shared sandbox login kept outside the repository.
+
+- Property details listed `executive` (25 rooms) and `suite` (5), each with `-s-ep`, `-d-ep`, `-s-cp` and `-d-cp` plans.
+- Availability for 20 December 2026: `executive` 5 to 7 and `suite` 1 to 2, confirmed by Fetch Inventory.
+- Rates for the same date: `executive-s-ep` 1300 to 1749, `executive-d-ep` 1300 to 1999 and `suite-d-ep` 500 to 2999,
+  confirmed by Fetch Rates; the plans not sent kept their values.
+- A minimum-stay restriction for `executive`, sent to `agoda`, was accepted. Fetch does not return restrictions, so it
+  is checked only in the sandbox screen.
+- `EXECUTIVE`, `no-such-room` and `executive-BAR` were each answered `"success": true` with an `INVALID_..._CODE`
+  warning and stored nothing. The adapter now reports these as failed.
+- A wrong login was answered 400 "Authentication Required!".
+- Not yet tested: a booking posted to StayOps. That needs a StayOps address Aiosell can reach that is not the real
+  hotel's data (see Consequences).
 
 ## Findings from the trial account (13 November 2026)
 
@@ -91,17 +124,19 @@ Read from the trial panel and the code of its pages.
 - **Codes.** Aiosell derives its codes from the room type name and makes one rate plan per occupancy and meal plan:
   room `dxac`, rate plans `dxac-s-ep` (single, room only) and `dxac-d-ep` (double, room only), and the same for `clna`
   and `clac`. StayOps has one rate plan, `BAR`, with no extra-guest charges, so `connectAiosell` as written would send
-  room `DXAC` and rate plan `DXAC-BAR`, which Aiosell does not have. Before connecting, `connectAiosell` must map each
-  room type to Aiosell's lowercase room code and `BAR` to Aiosell's room-only plans, once Aiosell confirms question 8.
+  room `DXAC` and rate plan `DXAC-BAR`, which Aiosell does not have. `connectAiosell` now reads the codes from Aiosell
+  (see Setup above).
 
-Next step: ask Aiosell to register StayOps as a PMS partner with Inventory In, Rate In and Reservation Out for City
-Crown, using an auth key on Reservation Out, and to say how StayOps authenticates its own calls.
+Next step: after the booking test, Aiosell registers StayOps as a partner and gives the partner ID, login and live
+address. StayOps then connects City Crown with `scripts/aiosell-connect.ts`.
 
 ## Consequences
 
 - Passing the tests in `packages/adapters/test/aiosell.test.ts` and `apps/api/test/aiosell-webhook.test.ts` shows the
-  connector does what the documentation describes. It is not a check against Aiosell itself; that needs their
-  credentials and, ideally, a test hotel.
+  connector does what the documentation describes. Rates, availability, codes and login were also checked against
+  Aiosell's sandbox; the booking post was not.
+- The booking test must not reach City Crown's data: a sandbox booking would be a real reservation and hold a real room.
+  It needs a StayOps deployment with its own database that Aiosell can reach.
 - Booking posts reach a cold API in about 9 seconds (`docs/production/BACKGROUND_JOBS.md`); if Aiosell's timeout is
   shorter, it must retry, and the hash keeps a retried booking from being stored twice.
 - Channex stays in the codebase for when StayOps serves enough hotels for its platform fee to make sense.
