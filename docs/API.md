@@ -36,6 +36,8 @@ Request bodies are validated by the zod schemas in `packages/contracts/src/index
 | Imports | `GET imports`, `POST imports/preview`, `GET imports/:id`, `POST imports/:id/commit` | `import.manage` |
 | Website | `GET website`, `GET website/funnel`, `POST website/:id/versions`, `POST website/:id/publish` | `website.*` |
 
+`GET website/funnel` accepts optional `source` or `excludeSource` query parameters (one at a time) to separate consented visits by the event's `campaign.source` tag. The Hotel City Crown external website sends `source=external_website`; the booking-site funnel excludes that source so a person who visits both sites is counted once in each site's report.
+
 ## Public, by verified host header
 
 `GET /v1/public/site`, `search`, `POST quotes`, `GET quotes/:id`, `POST bookings`, `GET bookings/:id`, `POST events`, and the labelled `POST simulator/pay`, which production refuses. A site only ever reaches its own hotel.

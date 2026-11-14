@@ -54,7 +54,12 @@ export default function ReportsPage() {
   });
   const funnel = useQuery({
     queryKey: ['funnel', propertyId, from, to],
-    queryFn: () => api<Funnel | null>(`${base}/website/funnel?from=${from}&to=${addDays(to, -1)}`),
+    queryFn: () => api<Funnel | null>(`${base}/website/funnel?from=${from}&to=${addDays(to, -1)}&excludeSource=external_website`),
+    enabled: can('website.read') && to > from,
+  });
+  const externalWebsite = useQuery({
+    queryKey: ['funnel', propertyId, from, to, 'external_website'],
+    queryFn: () => api<Funnel | null>(`${base}/website/funnel?from=${from}&to=${addDays(to, -1)}&source=external_website`),
     enabled: can('website.read') && to > from,
   });
 
@@ -160,7 +165,7 @@ export default function ReportsPage() {
 
           {can('website.read') && (
             <Card>
-              <CardHeader title="Website funnel" description="Measured sessions only. People who decline analytics are not counted, so this is a partial view." action={<Badge tone="brass">Consented sessions</Badge>} />
+              <CardHeader title="Website funnel" description="Measured visits to this hotel's booking site. People who decline analytics are not counted." action={<Badge tone="brass">Consented sessions</Badge>} />
               {funnel.isPending && <Loading rows={2} />}
               {funnel.data && (
                 <dl className="tabular grid grid-cols-2 gap-3 p-4 text-sm sm:grid-cols-5">
@@ -170,6 +175,9 @@ export default function ReportsPage() {
                   <div><dt className="text-xs text-muted">Reached checkout</dt><dd className="text-lg font-semibold">{funnel.data.checkouts}</dd></div>
                   <div><dt className="text-xs text-muted">Confirmed bookings</dt><dd className="text-lg font-semibold">{funnel.data.confirmedBookings}</dd></div>
                 </dl>
+              )}
+              {externalWebsite.data && (
+                <p className="px-4 pb-3 text-sm"><span className="font-semibold">{externalWebsite.data.sessions}</span> consented visits came from the connected hotel website. A person visiting both sites is counted once on each site.</p>
               )}
               <p className="px-4 pb-3 text-xs text-muted">Website sessions and offline inquiries are different measures and are not added together. OTA impressions are unavailable: the channel does not supply them here.</p>
             </Card>
