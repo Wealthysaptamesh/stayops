@@ -31,12 +31,23 @@ export async function loadTaxRules(tx: Tx, ctx: Ctx, propertyId: string): Promis
   }));
 }
 
-/** Prices each night from current rates. Linked products price as the sum of their constituent rooms. */
+/** A hand-set price a night must be a positive whole number of paise; anything else is refused before pricing. */
+export function assertNightlyRate(nightlyRateMinor: number | undefined): void {
+  if (nightlyRateMinor === undefined) return;
+  if (!Number.isSafeInteger(nightlyRateMinor) || nightlyRateMinor <= 0) throw invalid('invalid_amount', 'The price a night must be a positive whole amount');
+}
+
+/**
+ * Prices each night from current rates. Linked products price as the sum of their constituent rooms.
+ * `nightlyRateMinor`, set by hand for one booking, replaces the rate card and any extra-guest charge for every night:
+ * it is the whole room price a night before tax. Tax still comes from the hotel's tax rules. The rate card is untouched.
+ */
 export async function priceStay(
   tx: Tx,
   ctx: Ctx,
-  input: { propertyId: string; product: ProductInfo; ratePlanId: string; checkIn: string; checkOut: string; adults: number; children: number; nights?: string[] },
+  input: { propertyId: string; product: ProductInfo; ratePlanId: string; checkIn: string; checkOut: string; adults: number; children: number; nights?: string[]; nightlyRateMinor?: number },
 ): Promise<PricedNight[]> {
+  assertNightlyRate(input.nightlyRateMinor);
   const { product } = input;
   const nights = input.nights ?? eachNight(input.checkIn, input.checkOut);
   const typeCounts = new Map<string, number>();
@@ -77,15 +88,18 @@ export async function priceStay(
   const extraAdults = Math.max(0, input.adults - baseGuests);
   const extraChildren = Math.max(0, input.adults + input.children - baseGuests - extraAdults);
   const supplement = supplements[0];
-  const supplementMinor = (supplement?.extraAdultMinor ?? 0) * extraAdults + (supplement?.extraChildMinor ?? 0) * extraChildren;
+  const custom = input.nightlyRateMinor;
+  const supplementMinor = custom !== undefined ? 0 : (supplement?.extraAdultMinor ?? 0) * extraAdults + (supplement?.extraChildMinor ?? 0) * extraChildren;
 
   const taxRules = await loadTaxRules(tx, ctx, input.propertyId);
   return nights.map((stayDate) => {
-    let baseMinor = 0;
-    for (const [typeId, count] of typeCounts) {
-      const rate = rates.find((r) => r.roomTypeId === typeId && r.stayDate === stayDate);
-      if (!rate) throw invalid('rate_missing', `No rate is set for ${stayDate}`);
-      baseMinor += rate.amountMinor * count;
+    let baseMinor = custom ?? 0;
+    if (custom === undefined) {
+      for (const [typeId, count] of typeCounts) {
+        const rate = rates.find((r) => r.roomTypeId === typeId && r.stayDate === stayDate);
+        if (!rate) throw invalid('rate_missing', `No rate is set for ${stayDate}`);
+        baseMinor += rate.amountMinor * count;
+      }
     }
     const amount = baseMinor + supplementMinor;
     const rule = selectTaxRule(taxRules, 'room', stayDate, Math.round(amount / Math.max(1, roomCount)));
@@ -104,6 +118,8 @@ export interface QuoteResult {
   checkOut: string;
   adults: number;
   children: number;
+  /** Set when the price a night was set by hand instead of from the rate card. */
+  nightlyRateMinor?: number;
   nights: PricedNight[];
   totalMinor: number;
   currency: string;
@@ -115,9 +131,10 @@ const QUOTE_TTL_MINUTES = 30;
 export async function createQuoteTx(
   tx: Tx,
   ctx: Ctx,
-  input: { propertyId: string; productId: string; ratePlanId: string; checkIn: string; checkOut: string; adults: number; children: number },
+  input: { propertyId: string; productId: string; ratePlanId: string; checkIn: string; checkOut: string; adults: number; children: number; nightlyRateMinor?: number },
 ): Promise<QuoteResult> {
   if (input.checkOut <= input.checkIn) throw invalid('invalid_dates', 'Check-out must be after check-in');
+  assertNightlyRate(input.nightlyRateMinor);
   const property = await loadProperty(tx, ctx, input.propertyId);
   const [state] = await tx.select({ businessDate: schema.propertyCloseState.businessDate }).from(schema.propertyCloseState).where(eq(schema.propertyCloseState.propertyId, input.propertyId));
   if (state && input.checkIn < state.businessDate) throw invalid('invalid_dates', 'Check-in cannot be before the open business date');
@@ -130,9 +147,10 @@ export async function createQuoteTx(
   const nights = await priceStay(tx, ctx, { ...input, product });
   const totalMinor = nights.reduce((s, n) => s + n.grossMinor, 0);
   const expiresAt = new Date(ctx.clock.now().getTime() + QUOTE_TTL_MINUTES * 60_000);
+  const { nightlyRateMinor: _custom, ...stored } = input;
   const [q] = await tx
     .insert(schema.quotes)
-    .values({ tenantId: ctx.tenantId, ...input, breakdown: nights, totalMinor, currency: property.currency, expiresAt })
+    .values({ tenantId: ctx.tenantId, ...stored, breakdown: nights, totalMinor, currency: property.currency, expiresAt })
     .returning({ id: schema.quotes.id });
   return { id: q?.id as string, ...input, nights, totalMinor, currency: property.currency, expiresAt };
 }

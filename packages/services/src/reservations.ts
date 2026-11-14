@@ -21,6 +21,8 @@ export interface ItemInput {
   /** A specific room. Treated as guest-promised unless fixedAssignment is false. */
   roomId?: string;
   fixedAssignment?: boolean;
+  /** A price a night set by hand, in paise before tax, instead of the rate card. See priceStay. */
+  nightlyRateMinor?: number;
 }
 
 export interface CreateReservationInput {
@@ -203,7 +205,9 @@ export async function createReservationTx(tx: Tx, ctx: Ctx, input: CreateReserva
     .returning({ id: schema.folios.id });
 
   await emit(tx, ctx, { propertyId: input.propertyId, type: 'reservation.confirmed', aggregateId: reservationId, payload: { code, source: input.source } });
-  await audit(tx, ctx, { propertyId: input.propertyId, action: 'reservation.create', entityType: 'reservation', entityId: reservationId, summary: { code, source: input.source, totalMinor } });
+  // A price set by hand is a pricing decision made at the desk, so the audit log says so.
+  const customNightlyRatesMinor = items.flatMap((i) => (i.nightlyRateMinor === undefined ? [] : [i.nightlyRateMinor]));
+  await audit(tx, ctx, { propertyId: input.propertyId, action: 'reservation.create', entityType: 'reservation', entityId: reservationId, summary: { code, source: input.source, totalMinor, ...(customNightlyRatesMinor.length ? { customNightlyRatesMinor } : {}) } });
   return { reservationId, code, status, version: 1, totalMinor, itemIds, folioId: folio?.id as string };
 }
 

@@ -55,10 +55,19 @@ export class PropertyController {
 
   // Reservations
 
+  /** A price set by hand for one booking is a pricing decision: only a role that may commit prices can make it. */
+  private assertMaySetPrice(req: AuthedRequest, nightlyRates: ReadonlyArray<number | undefined>): void {
+    if (nightlyRates.some((r) => r !== undefined) && !can(req.grant.role as Role, 'pricing.commit')) {
+      throw new ForbiddenException('Only an owner or manager can set a booking’s price by hand');
+    }
+  }
+
   @Post('quotes')
   @Perm('reservation.create')
   quote(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Body() body: unknown) {
-    return s.createQuote(req.ctx, { propertyId, ...c.quoteSchema.parse(body) });
+    const input = c.quoteSchema.parse(body);
+    this.assertMaySetPrice(req, [input.nightlyRateMinor]);
+    return s.createQuote(req.ctx, { propertyId, ...input });
   }
 
   @Get('reservations')
@@ -70,7 +79,9 @@ export class PropertyController {
   @Post('reservations')
   @Perm('reservation.create')
   createReservation(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Body() body: unknown) {
-    return s.createReservation(req.ctx, { propertyId, ...c.createReservationSchema.parse(body) });
+    const input = c.createReservationSchema.parse(body);
+    this.assertMaySetPrice(req, input.items.map((i) => i.nightlyRateMinor));
+    return s.createReservation(req.ctx, { propertyId, ...input });
   }
 
   @Get('reservations/:id')

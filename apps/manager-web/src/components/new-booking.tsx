@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, errorMessage, fieldError, newKey } from '@/lib/api';
-import { dateShort, money } from '@/lib/format';
+import { dateShort, money, parseRupees } from '@/lib/format';
 import { useSession } from '@/lib/session';
 
 export interface BookingPrefill {
@@ -42,15 +42,22 @@ interface FormState {
   payerType: string;
   companyId: string;
   notes: string;
+  /** Rupees typed for a price a night set by hand. Empty means the rate card. */
+  price: string;
 }
 
+/** The most a price a night may be set to by hand: ₹10,00,000, in paise. The API enforces the same limit. */
+const MAX_NIGHTLY_MINOR = 100_000_000;
+
 export function NewBookingDrawer({ open, onOpenChange, prefill }: { open: boolean; onOpenChange: (open: boolean) => void; prefill?: BookingPrefill }) {
-  const { base, property, propertyId } = useSession();
+  const { base, property, propertyId, can } = useSession();
   const router = useRouter();
   const client = useQueryClient();
   const today = property.businessDate;
+  // Setting a booking's price by hand is a pricing decision; reception books at the rate card.
+  const mayPrice = can('pricing.commit');
   const catalog = useQuery({ queryKey: ['catalog', propertyId], queryFn: () => api<PropertyCatalog>(`${base}/catalog`), enabled: open });
-  const blank = (): FormState => ({ checkIn: prefill?.checkIn ?? today, checkOut: prefill?.checkOut ?? addDays(prefill?.checkIn ?? today, 1), productId: prefill?.productId ?? '', ratePlanId: '', adults: 2, children: 0, roomId: prefill?.roomId ?? '', fullName: '', phone: '', email: '', source: 'walk_in', leadSource: '', payerType: 'guest', companyId: '', notes: '' });
+  const blank = (): FormState => ({ checkIn: prefill?.checkIn ?? today, checkOut: prefill?.checkOut ?? addDays(prefill?.checkIn ?? today, 1), productId: prefill?.productId ?? '', ratePlanId: '', adults: 2, children: 0, roomId: prefill?.roomId ?? '', fullName: '', phone: '', email: '', source: 'walk_in', leadSource: '', payerType: 'guest', companyId: '', notes: '', price: '' });
   const [form, setForm] = useState<FormState>(blank);
   // One key per drawer session, so a double click or a retry after a lost response cannot create two bookings.
   const keyRef = useRef(newKey());
@@ -84,11 +91,22 @@ export function NewBookingDrawer({ open, onOpenChange, prefill }: { open: boolea
   const selectedProduct = products.find((p) => p.id === form.productId);
   const roomOptions = useMemo(() => catalog.data?.rooms.filter((r) => r.roomTypeId === selectedProduct?.roomTypeId) ?? [], [catalog.data, selectedProduct]);
   const validDates = form.checkOut > form.checkIn;
+  const typedPrice = mayPrice && form.price.trim() !== '';
+  const parsedPrice = typedPrice ? parseRupees(form.price) : null;
+  const priceError = !typedPrice
+    ? undefined
+    : parsedPrice === null || parsedPrice <= 0
+      ? 'Enter an amount, for example 1500'
+      : parsedPrice > MAX_NIGHTLY_MINOR
+        ? 'The price a night can be at most ₹10,00,000'
+        : undefined;
+  /** The price a night set by hand, in paise, once it is a usable amount. */
+  const nightlyRateMinor = typedPrice && !priceError ? (parsedPrice as number) : undefined;
 
   const quote = useQuery({
-    queryKey: ['quote', propertyId, form.productId, form.ratePlanId, form.checkIn, form.checkOut, form.adults, form.children],
-    queryFn: () => api<QuoteResult>(`${base}/quotes`, { body: { productId: form.productId, ratePlanId: form.ratePlanId, checkIn: form.checkIn, checkOut: form.checkOut, adults: form.adults, children: form.children } }),
-    enabled: open && Boolean(form.productId && form.ratePlanId) && validDates,
+    queryKey: ['quote', propertyId, form.productId, form.ratePlanId, form.checkIn, form.checkOut, form.adults, form.children, nightlyRateMinor],
+    queryFn: () => api<QuoteResult>(`${base}/quotes`, { body: { productId: form.productId, ratePlanId: form.ratePlanId, checkIn: form.checkIn, checkOut: form.checkOut, adults: form.adults, children: form.children, nightlyRateMinor } }),
+    enabled: open && Boolean(form.productId && form.ratePlanId) && validDates && !priceError,
     retry: false,
   });
 
@@ -102,7 +120,7 @@ export function NewBookingDrawer({ open, onOpenChange, prefill }: { open: boolea
           companyId: form.payerType === 'company' ? form.companyId || undefined : undefined,
           leadSource: form.leadSource || undefined,
           notes: form.notes || undefined,
-          items: [{ productId: form.productId, ratePlanId: form.ratePlanId, checkIn: form.checkIn, checkOut: form.checkOut, adults: form.adults, children: form.children, roomId: form.roomId || undefined }],
+          items: [{ productId: form.productId, ratePlanId: form.ratePlanId, checkIn: form.checkIn, checkOut: form.checkOut, adults: form.adults, children: form.children, roomId: form.roomId || undefined, nightlyRateMinor }],
           idempotencyKey: keyRef.current,
         },
       }),
@@ -131,7 +149,7 @@ export function NewBookingDrawer({ open, onOpenChange, prefill }: { open: boolea
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button variant="primary" loading={create.isPending} form="new-booking" type="submit">
+          <Button variant="primary" loading={create.isPending} disabled={Boolean(priceError)} form="new-booking" type="submit">
             Create booking
           </Button>
         </>
@@ -142,7 +160,7 @@ export function NewBookingDrawer({ open, onOpenChange, prefill }: { open: boolea
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          create.mutate();
+          if (!priceError) create.mutate();
         }}
       >
         {create.isError && (
@@ -186,6 +204,16 @@ export function NewBookingDrawer({ open, onOpenChange, prefill }: { open: boolea
           </Field>
         </div>
 
+        {mayPrice && (
+          <Field
+            label="Your price a night (₹)"
+            hint="Optional. Replaces the rate card for this booking only. Tax is added as set up for the hotel."
+            error={priceError ?? fieldError(create.error, 'items.0.nightlyRateMinor')}
+          >
+            {(p) => <Input {...p} inputMode="decimal" autoComplete="off" placeholder="Rate card" value={form.price} onChange={(e) => set('price', e.target.value)} />}
+          </Field>
+        )}
+
         <div aria-live="polite" className="rounded-[var(--radius-control)] border border-line bg-canvas px-3 py-2.5 text-sm">
           {quote.isFetching && !quote.data && <span className="text-muted">Checking price…</span>}
           {quote.isError && <span className="font-medium text-danger">{errorMessage(quote.error)}</span>}
@@ -197,7 +225,12 @@ export function NewBookingDrawer({ open, onOpenChange, prefill }: { open: boolea
               <span className="tabular text-base font-semibold">{money(quote.data.totalMinor, quote.data.currency)}</span>
             </div>
           )}
-          {quote.data && <p className="tabular mt-0.5 text-xs text-muted">Includes {money(quote.data.nights.reduce((s, n) => s + n.taxMinor, 0), quote.data.currency)} tax. This price is saved with the booking.</p>}
+          {quote.data && (
+            <p className="tabular mt-0.5 text-xs text-muted">
+              {quote.data.nightlyRateMinor !== undefined && <>Your price, {money(quote.data.nightlyRateMinor, quote.data.currency)} a night. </>}
+              Includes {money(quote.data.nights.reduce((s, n) => s + n.taxMinor, 0), quote.data.currency)} tax. This price is saved with the booking.
+            </p>
+          )}
         </div>
 
         <Field label="Guest name" required error={nameError}>
