@@ -789,9 +789,11 @@ export class PropertyController {
 
   @Get('website/funnel')
   @Perm('website.read')
-  async funnel(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Query('from') from: string, @Query('to') to: string) {
+  async funnel(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Query('from') from: string, @Query('to') to: string, @Query('source') source?: string, @Query('excludeSource') excludeSource?: string) {
+    if ([source, excludeSource].some((value) => value && !/^[a-z0-9_-]{1,120}$/.test(value))) throw new BadRequestException('Invalid website source');
+    if (source && excludeSource) throw new BadRequestException('Choose one website source filter');
     const found = await s.getSite(req.ctx, propertyId);
-    return found ? s.webFunnel(req.ctx, { siteId: found.site.id, from: requireDate(from, 'from'), to: requireDate(to, 'to') }) : null;
+    return found ? s.webFunnel(req.ctx, { siteId: found.site.id, from: requireDate(from, 'from'), to: requireDate(to, 'to'), source, excludeSource }) : null;
   }
 
   @Post('website/:id/versions')

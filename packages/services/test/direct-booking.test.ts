@@ -190,7 +190,12 @@ describe('T16 consent', () => {
     await recordWebEvent(h.ctx, { siteId: site.id, sessionId: 's1', kind: 'search', consent: true });
     await recordWebEvent(h.ctx, { siteId: site.id, sessionId: 's1', kind: 'booking', consent: true, bookingRef: 'SO-X' });
     await recordWebEvent(h.ctx, { siteId: site.id, sessionId: 's1', kind: 'booking', consent: true, bookingRef: 'SO-X' });
+    await recordWebEvent(h.ctx, { siteId: site.id, sessionId: 'external-1', kind: 'session', consent: true, campaign: { source: 'external_website' } });
     const funnel = await webFunnel(h.ctx, { siteId: site.id, from: '2026-11-01', to: '2026-11-30' });
-    expect(funnel).toMatchObject({ sessions: 1, searches: 1, confirmedBookings: 1, coverage: 'consented_sessions_only' });
+    expect(funnel).toMatchObject({ sessions: 2, searches: 1, confirmedBookings: 1, coverage: 'consented_sessions_only' });
+    const external = await webFunnel(h.ctx, { siteId: site.id, from: '2026-11-01', to: '2026-11-30', source: 'external_website' });
+    expect(external).toMatchObject({ sessions: 1, searches: 0, confirmedBookings: 0 });
+    const bookingSite = await webFunnel(h.ctx, { siteId: site.id, from: '2026-11-01', to: '2026-11-30', excludeSource: 'external_website' });
+    expect(bookingSite).toMatchObject({ sessions: 1, searches: 1, confirmedBookings: 1 });
   });
 });

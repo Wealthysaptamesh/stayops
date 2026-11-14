@@ -328,7 +328,7 @@ export interface WebFunnel {
   coverage: 'consented_sessions_only';
 }
 
-export async function webFunnel(ctx: Ctx, input: { siteId: string; from: string; to: string }): Promise<WebFunnel> {
+export async function webFunnel(ctx: Ctx, input: { siteId: string; from: string; to: string; source?: string; excludeSource?: string }): Promise<WebFunnel> {
   return withTenant(ctx.db, ctx.tenantId, async (tx) => {
     const [r] = rowsOf<{ sessions: number; searches: number; results: number; checkouts: number; bookings: number }>(
       await tx.execute(sql`SELECT
@@ -338,7 +338,9 @@ export async function webFunnel(ctx: Ctx, input: { siteId: string; from: string;
         count(DISTINCT session_id) FILTER (WHERE kind = 'checkout') AS checkouts,
         count(DISTINCT booking_ref) FILTER (WHERE kind = 'booking') AS bookings
         FROM web_events WHERE tenant_id = ${ctx.tenantId}::uuid AND site_id = ${input.siteId}::uuid
-          AND at >= ${input.from}::date AND at < (${input.to}::date + 1)`),
+          AND at >= ${input.from}::date AND at < (${input.to}::date + 1)
+          ${input.source ? sql`AND campaign ->> 'source' = ${input.source}` : sql``}
+          ${input.excludeSource ? sql`AND coalesce(campaign ->> 'source', '') <> ${input.excludeSource}` : sql``}`),
     );
     return { sessions: r?.sessions ?? 0, searches: r?.searches ?? 0, results: r?.results ?? 0, checkouts: r?.checkouts ?? 0, confirmedBookings: r?.bookings ?? 0, coverage: 'consented_sessions_only' };
   });

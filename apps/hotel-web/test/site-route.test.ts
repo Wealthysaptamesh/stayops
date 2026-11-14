@@ -65,6 +65,19 @@ describe('the guest site middleware', () => {
     expect(run('https://book.example.com/lakeview').headers.get('content-security-policy')).toMatch(/script-src 'self' 'nonce-/);
     expect(run('https://book.example.com/lakeview/api/public/site').headers.get('content-security-policy')).toBeNull();
   });
+
+  it('serves City Crown’s marketing page and assets while retaining the booking flow', () => {
+    vi.stubEnv('SHARED_SITE_HOSTS', 'book.stayops.co.in');
+    const home = run('https://book.stayops.co.in/citycrown');
+    expect(new URL(home.headers.get('x-middleware-rewrite') as string).pathname).toBe('/citycrown/index.html');
+    expect(home.headers.get('content-security-policy')).toContain("script-src 'self'");
+    const asset = run('https://book.stayops.co.in/citycrown/assets/index.js');
+    expect(asset.headers.get('x-middleware-rewrite')).toBeNull();
+    const booking = run('https://book.stayops.co.in/citycrown/availability');
+    expect(new URL(booking.headers.get('x-middleware-rewrite') as string).pathname).toBe('/availability');
+    const otherHotel = run('https://book.stayops.co.in/other');
+    expect(new URL(otherHotel.headers.get('x-middleware-rewrite') as string).pathname).toBe('/');
+  });
 });
 
 describe('the API proxy', () => {
