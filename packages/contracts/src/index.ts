@@ -37,6 +37,12 @@ export const PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'gateway', 'card
 
 export const devSignInSchema = z.object({ subject: nonEmpty });
 
+/**
+ * A price a night set by hand for one booking, in paise, instead of the rate card. Staff routes only, and only for a
+ * role that may set prices. Tax is still added from the hotel's tax rules. At most ₹10,00,000 a night.
+ */
+export const nightlyRateMinor = z.number('Enter the price a night as an amount').int('Enter the price a night in whole paise').min(1, 'The price a night must be more than zero').max(100_000_000, 'The price a night can be at most ₹10,00,000');
+
 export const quoteSchema = z.object({
   productId: uuid,
   ratePlanId: uuid,
@@ -44,6 +50,7 @@ export const quoteSchema = z.object({
   checkOut: localDate,
   adults: z.number().int().min(1).max(40),
   children: z.number().int().min(0).max(40).default(0),
+  nightlyRateMinor: nightlyRateMinor.optional(),
 });
 
 export const createReservationSchema = z.object({
@@ -65,6 +72,7 @@ export const createReservationSchema = z.object({
         children: z.number().int().min(0).max(40).default(0),
         roomId: uuid.optional(),
         fixedAssignment: z.boolean().optional(),
+        nightlyRateMinor: nightlyRateMinor.optional(),
       }),
     )
     .min(1, 'Add at least one room'),
