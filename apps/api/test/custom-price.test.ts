@@ -65,6 +65,7 @@ describe('a custom booking price over the API', () => {
   it('refuses a price that is not a positive whole number of paise', async () => {
     const h = await makeHotel();
     const manager = await addUser(h, 'manager');
-    for (const bad of [0, -1, 99.5, '1000']) await manager.post(`${at(h)}/quotes`).send({ ...stay(h), nightlyRateMinor: bad }).expect(400);
+    // This API answers a request that fails validation with 422.
+    for (const bad of [0, -1, 99.5, '1000']) await manager.post(`${at(h)}/quotes`).send({ ...stay(h), nightlyRateMinor: bad }).expect(422);
   });
 });

@@ -4,6 +4,12 @@ import { signIn } from './helpers';
 /** A manager can set a booking's price a night by hand at the desk; reception books at the rate card. */
 const rupees = (text: string) => Number((/₹([\d,]+\.\d\d)/.exec(text)?.[1] ?? 'NaN').replace(/,/g, ''));
 
+const addDays = (date: string, days: number) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
 test.describe('a booking price set by hand', () => {
   test('a manager books at their own price, and the guest owes exactly what the drawer showed', async ({ page }) => {
     const guest = `Custom Price ${Date.now()}`;
@@ -12,6 +18,10 @@ test.describe('a booking price set by hand', () => {
     await page.getByRole('button', { name: 'New booking' }).click();
     const drawer = page.getByRole('dialog', { name: 'New booking' });
     await expect(drawer.getByText(/Includes .* tax/)).toBeVisible();
+    // Other browser tests fill tonight's rooms. Sixty days out is free, and a price set by hand needs no rate card there.
+    const checkIn = addDays(await drawer.getByLabel('Check-in').inputValue(), 60);
+    await drawer.getByLabel('Check-in').fill(checkIn);
+    await drawer.getByLabel('Check-out').fill(addDays(checkIn, 1));
 
     await drawer.getByLabel('Your price a night (₹)').fill('1234');
     await expect(drawer.getByText('Your price, ₹1,234.00 a night.', { exact: false })).toBeVisible();
