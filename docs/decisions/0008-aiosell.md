@@ -1,8 +1,9 @@
 # 0008: Aiosell as the channel manager for a single hotel
 
 Date: 13 November 2026, updated 14 November 2026. Status: accepted by the owner (Aiosell chosen). The connector is merged
-and its rate, availability and code handling has been checked against Aiosell's sandbox hotel. The booking webhook is not
-yet tested against Aiosell. A trial account exists; StayOps is not yet registered as an Aiosell partner.
+and its rate, availability and code handling has been checked against Aiosell's sandbox hotel. The booking webhook works
+on a Preview copy reachable from outside; Aiosell's own test of it is pending. A trial account exists; StayOps is not yet
+registered as an Aiosell partner.
 
 ## Context
 
@@ -93,8 +94,27 @@ Run with StayOps' own adapter against `sandbox-pms`, with the shared sandbox log
 - `EXECUTIVE`, `no-such-room` and `executive-BAR` were each answered `"success": true` with an `INVALID_..._CODE`
   warning and stored nothing. The adapter now reports these as failed.
 - A wrong login was answered 400 "Authentication Required!".
-- Not yet tested: a booking posted to StayOps. That needs a StayOps address Aiosell can reach that is not the real
-  hotel's data (see Consequences).
+- A booking posted to StayOps: see the next section.
+
+## Booking test on a Preview copy (14 November 2026)
+
+- **Where.** The Vercel Preview copies of `stayops-manager` and `stayops-api`, which read the Neon `preview` branch (demo
+  hotels only). City Crown is on the `production` branch, so a sandbox booking cannot hold one of its rooms.
+- **Test hotel.** "Aiosell Sandbox Test", with three `EXECUTIVE` and two `SUITE` rooms and the plan `BAR`, connected to
+  `sandbox-pms` (partner `sample-pms`) by `connectAiosell`, which mapped `executive-s-ep`, `executive-d-ep`,
+  `suite-s-ep` and `suite-d-ep`. It was created through the services, because the provisioning tool refuses synthetic
+  data by design.
+- **Deployment.** The API Preview was deployed from `main` with `vercel deploy` from a `git archive` export, so no local
+  `.env` file was uploaded, and the alias the Preview staff app forwards to (`API_URL`) points to it.
+  `AIOSELL_WEBHOOK_SECRET` is set for Preview only, as a Sensitive value.
+- **Reaching it.** Preview copies sit behind Vercel Authentication. Aiosell reaches the booking address with a separate
+  Protection Bypass for Automation secret on `stayops-manager`, passed as the `x-vercel-protection-bypass` query
+  parameter. The API still requires its own bypass, which the staff app adds, and the Basic Auth login.
+- **Results, through the public address.** No login: 401. Aiosell's sample booking: 200 "Reservation Updated
+  Successfully", stored once when sent twice, a confirmed OTA reservation holding its room-nights, with neither the card
+  block nor the guest's address stored. Its cancellation: 200 "Reservation Cancelled Successfully", room-nights released.
+- **Afterwards.** Delete the bypass secret made for Aiosell and the local file that holds the address and login. A
+  booking on a plan the test hotel does not sell (breakfast, `-cp`) is accepted and goes to a person as an exception.
 
 ## Findings from the trial account (13 November 2026)
 
@@ -136,7 +156,7 @@ address. StayOps then connects City Crown with `scripts/aiosell-connect.ts`.
   connector does what the documentation describes. Rates, availability, codes and login were also checked against
   Aiosell's sandbox; the booking post was not.
 - The booking test must not reach City Crown's data: a sandbox booking would be a real reservation and hold a real room.
-  It needs a StayOps deployment with its own database that Aiosell can reach.
+  It runs on the Preview copy described above.
 - Booking posts reach a cold API in about 9 seconds (`docs/production/BACKGROUND_JOBS.md`); if Aiosell's timeout is
   shorter, it must retry, and the hash keeps a retried booking from being stored twice.
 - Channex stays in the codebase for when StayOps serves enough hotels for its platform fee to make sense.
