@@ -36,3 +36,4 @@ hotel.production.json
 deploy/backups/
 deploy/.releases
 deploy/.deploy.lock
+.vercel/
