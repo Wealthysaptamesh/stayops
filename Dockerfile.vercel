@@ -1,17 +1,19 @@
 # The API as a Vercel container function (Container runtime, beta), for the stayops-api project whose root directory is
-# the repository root. Like the CI "Production install" job it installs production dependencies only and runs the
-# TypeScript source through tsx with the API's own tsconfig. No secret enters the image: .dockerignore admits only the
-# files it lists, and every setting comes from the Vercel project's environment. See docs/beta/preview-runbook.md.
-# Built and run locally on 5 November 2026: 413 MB, up in 2 seconds, production checks passed.
+# the repository root. Like the CI "Production install" job it installs production dependencies only, compiles the API
+# and its workspace packages once into apps/api/dist/main.js (apps/api/build.mjs), and runs that with Node. Compiling at
+# build time instead of with tsx at every cold start roughly halves the CPU each start costs, which is what Vercel
+# meters. No secret enters the image: .dockerignore admits only the files it lists, and every setting comes from the
+# Vercel project's environment. See docs/beta/preview-runbook.md.
 FROM node:24.18.0-slim
 ENV NODE_ENV=production
 WORKDIR /app
 COPY . .
 # Only the API and the workspace packages it imports. The web apps' dependencies, Next.js above all, are not needed.
 RUN npm ci --omit=dev --workspace @stayops/api && npm cache clean --force
+RUN npm run build --workspace @stayops/api
 # The platform routes to PORT, which the project must set above 1024 because the process does not run as root.
 # Listening on every address is needed here. The simulators refuse it, and production mode refuses the simulators.
 ENV API_HOST=0.0.0.0
 USER node
 WORKDIR /app/apps/api
-CMD ["/app/node_modules/.bin/tsx", "src/main.ts"]
+CMD ["node", "--enable-source-maps", "dist/main.js"]

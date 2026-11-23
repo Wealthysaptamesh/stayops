@@ -119,6 +119,8 @@ jobs:
         run: npm run db:migrate
       - name: Reinstall with production dependencies only
         run: npm ci --omit=dev
+      - name: Compile the API as the container does
+        run: npm run build -w @stayops/api
       - name: Start the API and worker as production would
         run: bash scripts/ci/production-smoke.sh
 

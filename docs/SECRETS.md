@@ -18,7 +18,7 @@ The API and worker refuse to start with a missing, short, template or retired va
 
 ## Staging and production
 
-Nothing reads `.env`. Use `npm run start:production -w @stayops/api` and `npm run start:production -w @stayops/worker`, which load no file and need only production dependencies (`npm ci --omit=dev`). A secret manager injects these through the environment:
+Nothing reads `.env`. Use `npm run start:production -w @stayops/api` (after `npm run build -w @stayops/api`, which compiles it to `apps/api/dist`) and `npm run start:production -w @stayops/worker`, which load no file and need only production dependencies (`npm ci --omit=dev`). A secret manager injects these through the environment:
 
 | Setting | Notes |
 |---|---|
