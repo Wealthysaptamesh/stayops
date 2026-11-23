@@ -5,6 +5,7 @@
 !tsconfig.base.json
 !apps/*/package.json
 !apps/api/tsconfig.json
+!apps/api/build.mjs
 !apps/api/src
 !packages
 **/node_modules
