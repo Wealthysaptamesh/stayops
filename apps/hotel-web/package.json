@@ -10,13 +10,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@radix-ui/react-dialog": "1.3.1",
     "@stayops/contracts": "*",
     "@stayops/domain": "*",
-    "@radix-ui/react-dialog": "1.3.1",
     "@stayops/ui": "*",
     "clsx": "2.1.1",
     "lucide-react": "1.66.0",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"
