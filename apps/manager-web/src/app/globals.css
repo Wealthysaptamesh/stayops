@@ -9,3 +9,21 @@ body {
 details > summary {
   cursor: pointer;
 }
+
+/* Sign-in page: the wordmark, line, heading and button rise in one after another. Visible at rest without script. */
+.sign-in-intro {
+  animation: sign-in-rise 640ms cubic-bezier(0.05, 0.7, 0.1, 1) var(--intro-delay, 0ms) both;
+}
+
+@keyframes sign-in-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sign-in-intro {
+    animation: none;
+  }
+}
