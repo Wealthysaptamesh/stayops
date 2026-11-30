@@ -1,7 +1,11 @@
 import { DEMO_ACCOUNTS } from '@stayops/contracts';
 import { Notice } from '@stayops/ui';
+import { ArrowRight, Sparkles } from 'lucide-react';
 import { headers } from 'next/headers';
+import type { CSSProperties } from 'react';
+import { BACKDROP_FALLBACK } from './backdrop';
 import { DevPicker } from './dev-picker';
+import { SignInScene } from './sign-in-scene';
 
 const API_URL = process.env.API_URL ?? 'http://localhost:4000';
 
@@ -39,28 +43,44 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const refusal = error ? (REFUSALS[error] ?? REFUSALS.failed) : null;
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-6 px-4 py-10">
-      <div>
-        <p className="text-2xl font-semibold tracking-tight text-primary">StayOps</p>
-        <h1 className="mt-2 text-lg font-semibold">{picker ? 'Choose a demonstration account' : 'Sign in'}</h1>
-        {picker && <p className="mt-1 text-sm text-muted">Synthetic hotels and synthetic data. Each role sees only what that role is allowed to see.</p>}
-      </div>
-      {refusal && <Notice tone="error">{refusal}</Notice>}
-      {picker && (
-        <>
-          <Notice tone="warning" title="Development sign-in">
-            There is no password here because identity is simulated. A managed identity provider replaces this page before any real use.
-          </Notice>
-          <DevPicker accounts={DEMO_ACCOUNTS.map(({ subject, name, role, hotel, home }) => ({ subject, name, role, hotel, home }))} />
-        </>
-      )}
-      {mode === 'oidc' && (
-        // A plain link: the browser must leave for the identity provider, and this redirect is not a fetch.
-        <a href="/api/auth/oidc/start" className="inline-flex h-11 items-center justify-center rounded-[var(--radius-control)] bg-primary px-5 text-sm font-medium text-white hover:bg-primary-hover">
-          Continue to sign in
-        </a>
-      )}
-      {!picker && mode !== 'oidc' && <Notice tone="error">Sign-in is not available right now. Please try again shortly.</Notice>}
-    </main>
+    <div className="relative isolate min-h-dvh overflow-hidden" style={{ background: BACKDROP_FALLBACK }}>
+      <SignInScene />
+      <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-6 px-4 py-10 text-center">
+        <div className="flex flex-col items-center">
+          <p className="sign-in-intro inline-flex items-center gap-2 text-4xl font-semibold tracking-tight text-[#172B45]" style={{ '--intro-delay': '0ms' } as CSSProperties}>
+            <Sparkles aria-hidden className="size-7 text-brass" />
+            StayOps
+          </p>
+          <p className="sign-in-intro mt-2 text-sm font-semibold text-[#647081]" style={{ '--intro-delay': '90ms' } as CSSProperties}>
+            One calm workspace for bookings, rooms, revenue and the daily close.
+          </p>
+          <h1 className="sign-in-intro mt-6 text-lg font-semibold text-[#20344F]" style={{ '--intro-delay': '180ms' } as CSSProperties}>
+            {picker ? 'Choose a demonstration account' : 'Sign in'}
+          </h1>
+          {picker && <p className="mt-1 text-sm text-muted">Synthetic hotels and synthetic data. Each role sees only what that role is allowed to see.</p>}
+        </div>
+        {refusal && <Notice tone="error" className="w-full text-left">{refusal}</Notice>}
+        {picker && (
+          <div className="flex w-full flex-col gap-6 text-left">
+            <Notice tone="warning" title="Development sign-in">
+              There is no password here because identity is simulated. A managed identity provider replaces this page before any real use.
+            </Notice>
+            <DevPicker accounts={DEMO_ACCOUNTS.map(({ subject, name, role, hotel, home }) => ({ subject, name, role, hotel, home }))} />
+          </div>
+        )}
+        {mode === 'oidc' && (
+          // A plain link: the browser must leave for the identity provider, and this redirect is not a fetch.
+          <a
+            href="/api/auth/oidc/start"
+            className="sign-in-intro group inline-flex h-12 w-full max-w-72 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-primary px-5 text-sm font-medium text-white shadow-[0_10px_30px_-12px_rgba(23,77,64,0.55)] transition-[background-color,transform,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:-translate-y-0.5 hover:bg-primary-hover hover:shadow-[0_14px_34px_-12px_rgba(23,77,64,0.6)] active:translate-y-0"
+            style={{ '--intro-delay': '270ms' } as CSSProperties}
+          >
+            Continue to sign in
+            <ArrowRight aria-hidden className="size-4 transition-transform duration-[var(--duration-base)] ease-[var(--ease-standard)] group-hover:translate-x-0.5" />
+          </a>
+        )}
+        {!picker && mode !== 'oidc' && <Notice tone="error" className="w-full text-left">Sign-in is not available right now. Please try again shortly.</Notice>}
+      </main>
+    </div>
   );
 }
