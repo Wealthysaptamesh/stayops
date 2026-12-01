@@ -5,6 +5,7 @@ import { can, PERMISSIONS, type Role } from '@stayops/domain';
 import { createAuthSession, findIdentity, listMemberships, listUserSessions, loadDisplayName, loadGrants, makeCtx, revokeAuthSession, revokeUserSessions, SESSION_ABSOLUTE_MS } from '@stayops/services';
 import type { CookieOptions, Request, Response } from 'express';
 import { CONFIG, IdPipe, Public, Rate, sessionCookieName, type ApiConfig, type AuthedRequest } from './access';
+import { MfaLookupUnavailableError } from './clerk-mfa';
 import { openTransaction, OidcService, TRANSACTION_COOKIE } from './oidc';
 
 export const OIDC_SERVICE = Symbol('OIDC_SERVICE');
@@ -150,12 +151,24 @@ export class OidcController {
     const grants = await loadGrants(this.config.db, membership.tenantId, membership.membershipId);
     if (!grants.length) return this.refuse(res, 'no_access');
     const mfaRoles = (this.config.oidc as NonNullable<ApiConfig['oidc']>).mfaRoles;
-    if (grants.some((g) => mfaRoles.includes(g.role as Role)) && !login.mfa) {
-      const ctx = makeCtx(this.config, membership.tenantId, `user:${identity.userId}`);
-      console.warn(`Sign-in refused without MFA: ${ctx.actor}`);
-      return this.refuse(res, 'mfa_required');
+    let mfa = login.mfa;
+    if (grants.some((g) => mfaRoles.includes(g.role as Role)) && !mfa) {
+      if (login.lookUpMfa) {
+        try {
+          mfa = await login.lookUpMfa();
+        } catch (err) {
+          if (!(err instanceof MfaLookupUnavailableError)) throw err;
+          console.error(`Sign-in refused, MFA could not be checked: ${safeErrorMessage(err)}`);
+          return this.refuse(res, 'unavailable');
+        }
+      }
+      if (!mfa) {
+        const ctx = makeCtx(this.config, membership.tenantId, `user:${identity.userId}`);
+        console.warn(`Sign-in refused without MFA: ${ctx.actor}`);
+        return this.refuse(res, 'mfa_required');
+      }
     }
-    const { token } = await createAuthSession(this.config, { tenantId: membership.tenantId, userId: identity.userId, membershipId: membership.membershipId, provider: 'oidc', mfa: login.mfa, secret: this.config.sessionSecret });
+    const { token } = await createAuthSession(this.config, { tenantId: membership.tenantId, userId: identity.userId, membershipId: membership.membershipId, provider: 'oidc', mfa, secret: this.config.sessionSecret });
     res.clearCookie(TRANSACTION_COOKIE, baseCookie(this.config));
     setSessionCookie(res, this.config, token);
     res.redirect(302, `${this.appBase}${transaction.returnTo}`);
