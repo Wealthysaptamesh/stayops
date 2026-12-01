@@ -80,19 +80,10 @@ describe('production', () => {
     ['no client secret', { OIDC_CLIENT_SECRET: undefined }, /OIDC_CLIENT_SECRET/],
     ['an unknown MFA role', { OIDC_MFA_ROLES: 'owner,king' }, /unknown roles: king/],
     ['MFA roles with no way to prove MFA', { OIDC_MFA_AMR: '', OIDC_MFA_ACR: '' }, /OIDC_MFA_AMR/],
-    ['an unknown MFA source', { OIDC_MFA_SOURCE: 'sms' }, /OIDC_MFA_SOURCE/],
-    ['a Clerk MFA check without its key', { OIDC_MFA_SOURCE: 'clerk' }, /CLERK_SECRET_KEY/],
-    ['a plain http Clerk API', { OIDC_MFA_SOURCE: 'clerk', CLERK_SECRET_KEY: strong('f'), CLERK_API_URL: 'http://api.clerk.com' }, /must use https/],
     ['an unknown identity provider', { IDENTITY_PROVIDER: 'clerk', API_HOST: '127.0.0.1' }, null],
   ])('deals with %s', (_label, over, message) => {
     if (message) expect(() => loadApiEnvironment(production(over as Record<string, string | undefined>))).toThrow(message);
     else expect(loadApiEnvironment(production(over as Record<string, string | undefined>)).identityProvider).toBe('clerk');
-  });
-
-  it('checks MFA through Clerk when told to, without needing a token claim for it', () => {
-    const env = loadApiEnvironment(production({ OIDC_MFA_SOURCE: 'clerk', CLERK_SECRET_KEY: strong('f'), OIDC_MFA_AMR: '', OIDC_MFA_ACR: '' }));
-    expect(env.oidc?.clerk).toEqual({ apiUrl: 'https://api.clerk.com', secretKey: strong('f') });
-    expect(loadApiEnvironment(production()).oidc?.clerk).toBeUndefined();
   });
 
   it('listens on the port the platform names when API_PORT is unset', () => {

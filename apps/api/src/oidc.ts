@@ -1,7 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { Role } from '@stayops/domain';
 import * as client from 'openid-client';
-import { clerkSecondFactorOn, type ClerkMfaSettings } from './clerk-mfa';
 
 export interface OidcSettings {
   issuer: string;
@@ -17,8 +16,6 @@ export interface OidcSettings {
   mfaAcr: string[];
   /** Only for a local issuer in tests. Never allowed in production. */
   allowInsecureIssuer?: boolean;
-  /** Set when the provider is Clerk, whose tokens never prove MFA: Clerk's Backend API is asked instead. */
-  clerk?: ClerkMfaSettings;
 }
 
 export interface OidcTransaction {
@@ -65,11 +62,6 @@ export function openTransaction(sealed: string | undefined, secret: string, now:
 export interface VerifiedLogin {
   subject: string;
   mfa: boolean;
-  /**
-   * Asks the provider whether this person signs in with a second factor, for a provider whose tokens never say.
-   * Called only when the person's role needs MFA, so an outage there cannot stop roles that do not.
-   */
-  lookUpMfa?: () => Promise<boolean>;
 }
 
 export function mfaProven(claims: Record<string, unknown>, settings: Pick<OidcSettings, 'mfaAmr' | 'mfaAcr'>): boolean {
@@ -121,13 +113,7 @@ export class OidcService {
     const tokens = await client.authorizationCodeGrant(config, new URL(`${this.redirectUri}?${query}`), { pkceCodeVerifier: transaction.verifier, expectedState: transaction.state, expectedNonce: transaction.nonce, idTokenExpected: true });
     const claims = tokens.claims();
     if (!claims?.sub) throw new Error('The identity provider returned no subject');
-    const { sub } = claims;
-    const clerk = this.settings.clerk;
-    return {
-      subject: externalSubject(this.settings.issuer, sub),
-      mfa: mfaProven(claims, this.settings),
-      ...(clerk ? { lookUpMfa: () => clerkSecondFactorOn(clerk, sub) } : {}),
-    };
+    return { subject: externalSubject(this.settings.issuer, claims.sub), mfa: mfaProven(claims, this.settings) };
   }
 
   /** Where to send the browser so the provider's own session ends too, when the provider supports it. */
