@@ -5,7 +5,7 @@ import { can, PERMISSIONS, type Role } from '@stayops/domain';
 import { createAuthSession, findIdentity, listMemberships, listUserSessions, loadDisplayName, loadGrants, makeCtx, revokeAuthSession, revokeUserSessions, SESSION_ABSOLUTE_MS } from '@stayops/services';
 import type { CookieOptions, Request, Response } from 'express';
 import { CONFIG, IdPipe, Public, Rate, sessionCookieName, type ApiConfig, type AuthedRequest } from './access';
-import { openTransaction, OidcService, TRANSACTION_COOKIE } from './oidc';
+import { LOGIN_HINT_COOKIE, LOGIN_HINT_MS, openTransaction, OidcService, safeLoginHint, TRANSACTION_COOKIE } from './oidc';
 
 export const OIDC_SERVICE = Symbol('OIDC_SERVICE');
 
@@ -33,6 +33,7 @@ export class AuthController {
   async signOut(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
     await revokeAuthSession(req.ctx, { sessionId: req.session.sessionId, userId: req.session.userId, reason: 'Signed out' });
     res.clearCookie(sessionCookieName(this.config), baseCookie(this.config));
+    res.clearCookie(LOGIN_HINT_COOKIE, baseCookie(this.config));
     return { ok: true, logoutUrl: await this.oidc?.logoutUrl().catch(() => null) ?? null };
   }
 
@@ -41,6 +42,7 @@ export class AuthController {
   async signOutEverywhere(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
     const revoked = await revokeUserSessions(req.ctx, { userId: req.session.userId, reason: 'Signed out everywhere' });
     res.clearCookie(sessionCookieName(this.config), baseCookie(this.config));
+    res.clearCookie(LOGIN_HINT_COOKIE, baseCookie(this.config));
     return { ok: true, revoked };
   }
 
@@ -115,9 +117,9 @@ export class OidcController {
   @Public()
   @Rate('sign-in')
   @Get('start')
-  async start(@Query('returnTo') returnTo: unknown, @Res() res: Response) {
+  async start(@Query('returnTo') returnTo: unknown, @Req() req: Request, @Res() res: Response) {
     try {
-      const { url, sealed } = await this.oidc.begin(returnTo, this.config.clock.now().getTime());
+      const { url, sealed } = await this.oidc.begin(returnTo, this.config.clock.now().getTime(), safeLoginHint(req.cookies?.[LOGIN_HINT_COOKIE]));
       res.cookie(TRANSACTION_COOKIE, sealed, { ...baseCookie(this.config), maxAge: 10 * 60_000 });
       res.redirect(302, url);
     } catch (err) {
@@ -158,6 +160,7 @@ export class OidcController {
     const { token } = await createAuthSession(this.config, { tenantId: membership.tenantId, userId: identity.userId, membershipId: membership.membershipId, provider: 'oidc', mfa: login.mfa, secret: this.config.sessionSecret });
     res.clearCookie(TRANSACTION_COOKIE, baseCookie(this.config));
     setSessionCookie(res, this.config, token);
+    res.cookie(LOGIN_HINT_COOKIE, login.providerSubject, { ...baseCookie(this.config), maxAge: LOGIN_HINT_MS });
     res.redirect(302, `${this.appBase}${transaction.returnTo}`);
   }
 }

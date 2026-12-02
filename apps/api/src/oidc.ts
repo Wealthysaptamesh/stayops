@@ -29,9 +29,25 @@ export interface OidcTransaction {
 const TRANSACTION_MS = 10 * 60_000;
 export const TRANSACTION_COOKIE = 'stayops_oidc';
 
-/** Same-site paths only, so a crafted sign-in link cannot send someone to another site afterwards. */
+/**
+ * Which account last signed in on this browser, sent to the provider as login_hint so it can skip its account chooser.
+ * Only a hint: the provider still decides who signs in. Set after a successful sign-in and removed at sign-out.
+ */
+export const LOGIN_HINT_COOKIE = 'stayops_login_hint';
+export const LOGIN_HINT_MS = 180 * 24 * 60 * 60_000;
+
+/** A provider subject is a plain identifier. Anything else in the cookie is ignored rather than passed on. */
+export function safeLoginHint(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[\w.@|-]{1,255}$/.test(value) ? value : undefined;
+}
+
+/**
+ * Same-site paths only, so a crafted sign-in link cannot send someone to another site afterwards. Never the sign-in
+ * page either: it starts sign-in by itself, so returning there would only sign in again.
+ */
 export function safeReturnPath(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\r\n]/.test(value)) return '/';
+  if (/^\/sign-in(?:[/?#]|$)/.test(value)) return '/';
   return value;
 }
 
@@ -61,6 +77,8 @@ export function openTransaction(sealed: string | undefined, secret: string, now:
 /** What a verified sign-in proved. The subject is prefixed with the issuer, so it can never match a demo account. */
 export interface VerifiedLogin {
   subject: string;
+  /** The provider's own subject, without the issuer prefix. It becomes the login hint. */
+  providerSubject: string;
   mfa: boolean;
 }
 
@@ -92,7 +110,7 @@ export class OidcService {
     return this.configuration;
   }
 
-  async begin(returnTo: unknown, now: number): Promise<{ url: string; sealed: string }> {
+  async begin(returnTo: unknown, now: number, loginHint?: string): Promise<{ url: string; sealed: string }> {
     const config = await this.config();
     const transaction: OidcTransaction = { state: client.randomState(), nonce: client.randomNonce(), verifier: client.randomPKCECodeVerifier(), returnTo: safeReturnPath(returnTo), expiresAt: now + TRANSACTION_MS };
     const url = client.buildAuthorizationUrl(config, {
@@ -103,6 +121,7 @@ export class OidcService {
       code_challenge: await client.calculatePKCECodeChallenge(transaction.verifier),
       code_challenge_method: 'S256',
       ...(this.settings.mfaAcr.length ? { acr_values: this.settings.mfaAcr.join(' ') } : {}),
+      ...(loginHint ? { login_hint: loginHint } : {}),
     });
     return { url: url.href, sealed: sealTransaction(transaction, this.secret) };
   }
@@ -113,7 +132,7 @@ export class OidcService {
     const tokens = await client.authorizationCodeGrant(config, new URL(`${this.redirectUri}?${query}`), { pkceCodeVerifier: transaction.verifier, expectedState: transaction.state, expectedNonce: transaction.nonce, idTokenExpected: true });
     const claims = tokens.claims();
     if (!claims?.sub) throw new Error('The identity provider returned no subject');
-    return { subject: externalSubject(this.settings.issuer, claims.sub), mfa: mfaProven(claims, this.settings) };
+    return { subject: externalSubject(this.settings.issuer, claims.sub), providerSubject: claims.sub, mfa: mfaProven(claims, this.settings) };
   }
 
   /** Where to send the browser so the provider's own session ends too, when the provider supports it. */
