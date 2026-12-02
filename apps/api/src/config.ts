@@ -64,24 +64,8 @@ function oidcSettings(env: NodeJS.ProcessEnv, production: boolean): OidcSettings
   if (unknown.length) throw new Error(`OIDC_MFA_ROLES names unknown roles: ${unknown.join(', ')}`);
   const mfaAcr = list(env.OIDC_MFA_ACR);
   const mfaAmr = env.OIDC_MFA_AMR === undefined ? ['mfa'] : list(env.OIDC_MFA_AMR);
-  const clerk = clerkMfaSettings(env, production);
-  if (mfaRoles.length && !clerk && !mfaAcr.length && !mfaAmr.length) throw new Error('OIDC_MFA_ROLES needs OIDC_MFA_AMR or OIDC_MFA_ACR, or nobody in those roles could sign in');
-  return { issuer, clientId, clientSecret, appBaseUrl: appBaseUrl.replace(/\/$/, ''), mfaRoles, mfaAmr, mfaAcr, allowInsecureIssuer: !issuerIsHttps, ...(clerk ? { clerk } : {}) };
-}
-
-/**
- * Where MFA proof comes from. `token` (the default) reads amr or acr from the ID token. `clerk` asks Clerk's Backend
- * API, because Clerk's tokens carry no MFA claim. See docs/decisions/0009-clerk-mfa-lookup.md.
- */
-function clerkMfaSettings(env: NodeJS.ProcessEnv, production: boolean): OidcSettings['clerk'] {
-  const source = env.OIDC_MFA_SOURCE?.trim() || 'token';
-  if (source === 'token') return undefined;
-  if (source !== 'clerk') throw new Error('OIDC_MFA_SOURCE must be token or clerk');
-  const secretKey = env.CLERK_SECRET_KEY?.trim();
-  if (!secretKey) throw new Error('OIDC_MFA_SOURCE=clerk needs CLERK_SECRET_KEY');
-  const apiUrl = (env.CLERK_API_URL?.trim() || 'https://api.clerk.com').replace(/\/$/, '');
-  if (!apiUrl.startsWith('https://') && (production || !isLoopbackUrl(apiUrl))) throw new Error('CLERK_API_URL must use https. Only a local test address may use http, and never in production');
-  return { apiUrl, secretKey };
+  if (mfaRoles.length && !mfaAcr.length && !mfaAmr.length) throw new Error('OIDC_MFA_ROLES needs OIDC_MFA_AMR or OIDC_MFA_ACR, or nobody in those roles could sign in');
+  return { issuer, clientId, clientSecret, appBaseUrl: appBaseUrl.replace(/\/$/, ''), mfaRoles, mfaAmr, mfaAcr, allowInsecureIssuer: !issuerIsHttps };
 }
 
 /**

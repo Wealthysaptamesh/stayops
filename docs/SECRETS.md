@@ -27,7 +27,6 @@ Nothing reads `.env`. Use `npm run start:production -w @stayops/api` (after `npm
 | `REDIS_URL` | Required in production, so rate limits hold across instances. Use `rediss://` for a hosted Redis: it connects over TLS with the certificate checked, and keeps any user name in the address |
 | `SESSION_SECRET` | At least 32 random characters. Rotating it ends every session |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_BASE_URL` | From the identity provider. All must use https |
-| `CLERK_SECRET_KEY` | Only with `OIDC_MFA_SOURCE=clerk`. Clerk's secret key, so the API can ask Clerk whether someone has a second factor. `CLERK_API_URL` defaults to `https://api.clerk.com` |
 
 Also required in production: `IDENTITY_PROVIDER=oidc`, `TRUSTED_PROXIES`, and an https `MANAGER_WEB_URL`. Optional: `DATABASE_POOL_MAX` caps each process's database connections, 1 to 100, default 20 for the API and 5 for the worker; lower it for a hosted database with few connections. The API listens on `API_PORT`, or on `PORT` when a container platform sets that instead, with `API_HOST=0.0.0.0`. `PAYMENT_PROVIDER` stays unset or `none` until a real gateway adapter exists. Set `STAYOPS_HTTPS=true` when building and running the web apps.
 
@@ -40,7 +39,6 @@ No secret manager is configured yet, because no staging environment exists. That
 | `SESSION_SECRET` | Replace and restart | Everyone signs in again |
 | Runtime database password | `ALTER ROLE`, replace, restart, one instance at a time if the old value stays valid during the change | None if done in that order |
 | OIDC client secret | Add at the provider, replace, restart, remove the old one | None if the provider allows two |
-| `CLERK_SECRET_KEY` | Create a new key in Clerk, replace, restart, then delete the old key | None; with no valid key, MFA roles are refused until it is replaced |
 | Redis password | Replace in Redis and in `REDIS_URL` together | Rate limits start counting afresh |
 
 ## Backups
