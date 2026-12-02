@@ -2,7 +2,10 @@ import { DEMO_ACCOUNTS } from '@stayops/contracts';
 import { Notice } from '@stayops/ui';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import type { CSSProperties } from 'react';
+import { startPath } from '@/lib/sign-in-path';
+import { shouldStartAutomatically } from './auto-sign-in';
 import { BACKDROP_FALLBACK } from './backdrop';
 import { DevPicker } from './dev-picker';
 import { SignInScene } from './sign-in-scene';
@@ -16,6 +19,7 @@ const REFUSALS: Record<string, string> = {
   expired: 'That sign-in took too long or was started elsewhere. Please try again.',
   failed: 'That sign-in could not be verified. Please try again.',
   unavailable: 'The sign-in service cannot be reached right now. Please try again shortly.',
+  loop: 'Automatic sign-in did not finish. Please use the button below.',
 };
 
 /** The API decides, and its answer is checked here at request time rather than built into the page. */
@@ -35,9 +39,13 @@ async function signInMode(): Promise<string> {
   }
 }
 
-export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
+export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string; signed_out?: string; returnTo?: string }> }) {
+  const { error, signed_out, returnTo } = await searchParams;
   const mode = await signInMode();
+  // Opening the app goes straight through the identity provider. This page shows itself only to explain a refusal,
+  // after signing out, or when automatic sign-in keeps coming back here. See docs/decisions/0010-google-sign-in.md.
+  if (shouldStartAutomatically({ mode, error, signed_out })) redirect(returnTo ? `/sign-in/continue?returnTo=${encodeURIComponent(returnTo)}` : '/sign-in/continue');
+  const signedOut = Boolean(signed_out);
   // A production build never offers the picker, whatever the API says. The accounts reach the browser only through this prop.
   const picker = mode === 'simulated' && process.env.NODE_ENV !== 'production';
   const refusal = error ? (REFUSALS[error] ?? REFUSALS.failed) : null;
@@ -55,7 +63,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
             One calm workspace for bookings, rooms, revenue and the daily close.
           </p>
           <h1 className="sign-in-intro mt-6 text-lg font-semibold text-[#20344F]" style={{ '--intro-delay': '180ms' } as CSSProperties}>
-            {picker ? 'Choose a demonstration account' : 'Sign in'}
+            {picker ? 'Choose a demonstration account' : signedOut ? 'You are signed out' : 'Sign in'}
           </h1>
           {picker && <p className="mt-1 text-sm text-muted">Synthetic hotels and synthetic data. Each role sees only what that role is allowed to see.</p>}
         </div>
@@ -71,11 +79,11 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         {mode === 'oidc' && (
           // A plain link: the browser must leave for the identity provider, and this redirect is not a fetch.
           <a
-            href="/api/auth/oidc/start"
+            href={startPath(returnTo)}
             className="sign-in-intro group inline-flex h-12 w-full max-w-72 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-primary px-5 text-sm font-medium text-white shadow-[0_10px_30px_-12px_rgba(23,77,64,0.55)] transition-[background-color,transform,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:-translate-y-0.5 hover:bg-primary-hover hover:shadow-[0_14px_34px_-12px_rgba(23,77,64,0.6)] active:translate-y-0"
             style={{ '--intro-delay': '270ms' } as CSSProperties}
           >
-            Continue to sign in
+            {signedOut ? 'Sign in again' : 'Continue to sign in'}
             <ArrowRight aria-hidden className="size-4 transition-transform duration-[var(--duration-base)] ease-[var(--ease-standard)] group-hover:translate-x-0.5" />
           </a>
         )}

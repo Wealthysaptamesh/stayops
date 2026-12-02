@@ -1,3 +1,5 @@
+import { signInPath } from './sign-in-path';
+
 export interface FieldIssue {
   path: string;
   message: string;
@@ -36,7 +38,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   }
   if (!res.ok) {
     const error = (data as { error?: { code?: string; message?: string; fields?: FieldIssue[]; details?: unknown } } | null)?.error;
-    if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/')) window.location.assign('/sign-in');
+    if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/')) window.location.assign(signInPath(window.location));
     throw new ApiError(res.status, error?.code ?? 'error', error?.message ?? 'Something went wrong. Please try again.', error?.fields ?? [], error?.details);
   }
   return data as T;

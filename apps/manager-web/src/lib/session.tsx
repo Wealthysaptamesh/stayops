@@ -4,6 +4,7 @@ import type { Permission, Role } from '@stayops/domain';
 import { useQuery } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ApiError } from './api';
+import { signInPath } from './sign-in-path';
 
 export interface SessionProperty {
   propertyId: string;
@@ -83,7 +84,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // No session, or one that has ended: the only useful next step is signing in. Replace, so Back does not return here.
   const signedOut = !query.data && query.error instanceof ApiError && query.error.status === 401;
   useEffect(() => {
-    if (signedOut) window.location.replace('/sign-in');
+    if (signedOut) window.location.replace(signInPath(window.location));
   }, [signedOut]);
 
   if (query.isPending || signedOut) {

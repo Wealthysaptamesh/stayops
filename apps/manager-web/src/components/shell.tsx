@@ -11,6 +11,7 @@ import { NewBookingDrawer, type BookingPrefill } from '@/components/new-booking'
 import { api } from '@/lib/api';
 import { dateLabel } from '@/lib/format';
 import { homeFor, useSession } from '@/lib/session';
+import { SIGNED_OUT_PATH } from '@/lib/sign-in-path';
 import { createContext, useContext } from 'react';
 
 interface NavItem {
@@ -155,7 +156,7 @@ function UserBlock() {
     const out = await api<{ logoutUrl?: string | null }>('/auth/sign-out', { method: 'POST' }).catch(() => null);
     client.clear();
     // With a real provider its own session ends too, or the next sign-in would pass straight through.
-    window.location.assign(out?.logoutUrl ?? '/sign-in');
+    window.location.assign(out?.logoutUrl ?? SIGNED_OUT_PATH);
   }
   return (
     <div className="border-t border-line p-3">
