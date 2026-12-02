@@ -26,7 +26,7 @@ Nothing reads `.env`. Use `npm run start:production -w @stayops/api` (after `npm
 | `DATABASE_ADMIN_URL`, `STAYOPS_APP_DB_PASSWORD` | Migration job only. Never give these to the API or worker |
 | `REDIS_URL` | Required in production, so rate limits hold across instances. Use `rediss://` for a hosted Redis: it connects over TLS with the certificate checked, and keeps any user name in the address |
 | `SESSION_SECRET` | At least 32 random characters. Rotating it ends every session |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_BASE_URL` | From the identity provider. All must use https |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_BASE_URL` | From the identity provider. All must use https. The provider is Google: `OIDC_ISSUER=https://accounts.google.com`, and the client and secret come from a Web OAuth client in Google Cloud whose redirect URI is `<APP_BASE_URL>/api/auth/oidc/callback`. Set `OIDC_MFA_ROLES=none`, because Google's tokens never prove MFA, and `OIDC_SELECT_ACCOUNT=true`, so a shared computer can change person (ADR 0010) |
 
 Also required in production: `IDENTITY_PROVIDER=oidc`, `TRUSTED_PROXIES`, and an https `MANAGER_WEB_URL`. Optional: `DATABASE_POOL_MAX` caps each process's database connections, 1 to 100, default 20 for the API and 5 for the worker; lower it for a hosted database with few connections. The API listens on `API_PORT`, or on `PORT` when a container platform sets that instead, with `API_HOST=0.0.0.0`. `PAYMENT_PROVIDER` stays unset or `none` until a real gateway adapter exists. Set `STAYOPS_HTTPS=true` when building and running the web apps.
 

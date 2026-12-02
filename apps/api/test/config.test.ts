@@ -91,6 +91,17 @@ describe('production', () => {
     expect(loadApiEnvironment(production({ PORT: '8080', API_PORT: '4000' })).port).toBe(4000);
   });
 
+  it('OIDC_MFA_ROLES=none lets every role sign in without MFA proof', () => {
+    expect(loadApiEnvironment(production({ OIDC_MFA_ROLES: 'none' })).oidc?.mfaRoles).toEqual([]);
+    expect(() => loadApiEnvironment(production({ OIDC_MFA_ROLES: 'none,owner' }))).toThrow('OIDC_MFA_ROLES=none cannot be combined with roles');
+  });
+
+  it('lets the provider show its account chooser only when OIDC_SELECT_ACCOUNT=true', () => {
+    expect(loadApiEnvironment(production()).oidc?.selectAccount).toBe(false);
+    expect(loadApiEnvironment(production({ OIDC_SELECT_ACCOUNT: 'true' })).oidc?.selectAccount).toBe(true);
+    expect(() => loadApiEnvironment(production({ OIDC_SELECT_ACCOUNT: 'yes' }))).toThrow('OIDC_SELECT_ACCOUNT must be true or false');
+  });
+
   it('takes the database pool size from DATABASE_POOL_MAX', () => {
     expect(loadApiEnvironment(production()).databasePoolMax).toBe(20);
     expect(loadApiEnvironment(production({ DATABASE_POOL_MAX: '3' })).databasePoolMax).toBe(3);

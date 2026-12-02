@@ -2,10 +2,10 @@ import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, NotFoundEx
 import { devSignInSchema } from '@stayops/contracts';
 import { safeErrorMessage } from '@stayops/db';
 import { can, PERMISSIONS, type Role } from '@stayops/domain';
-import { createAuthSession, findIdentity, listMemberships, listUserSessions, loadDisplayName, loadGrants, makeCtx, revokeAuthSession, revokeUserSessions, SESSION_ABSOLUTE_MS } from '@stayops/services';
+import { createAuthSession, findAuthSession, findIdentity, listMemberships, listUserSessions, loadDisplayName, loadGrants, makeCtx, revokeAuthSession, revokeUserSessions, SESSION_ABSOLUTE_MS } from '@stayops/services';
 import type { CookieOptions, Request, Response } from 'express';
 import { CONFIG, IdPipe, Public, Rate, sessionCookieName, type ApiConfig, type AuthedRequest } from './access';
-import { openTransaction, OidcService, TRANSACTION_COOKIE } from './oidc';
+import { LOGIN_HINT_COOKIE, LOGIN_HINT_MS, openTransaction, OidcService, safeLoginHint, TRANSACTION_COOKIE } from './oidc';
 
 export const OIDC_SERVICE = Symbol('OIDC_SERVICE');
 
@@ -27,12 +27,26 @@ export class AuthController {
     return { mode: this.config.identityProvider };
   }
 
-  /** The session is revoked on the server, so a copied cookie stops working now rather than when it expires. */
+  /**
+   * The session is revoked on the server, so a copied cookie stops working now rather than when it expires. Public,
+   * because a session that has already ended must still be able to sign out: otherwise the remembered account stays,
+   * and the next person at a shared computer is signed in as the last one.
+   */
+  @Public()
+  @Rate('sign-in')
   @Post('sign-out')
   @HttpCode(200)
-  async signOut(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
-    await revokeAuthSession(req.ctx, { sessionId: req.session.sessionId, userId: req.session.userId, reason: 'Signed out' });
+  async signOut(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    // The guard checks this for signed-in routes. A public one has to do it itself.
+    const origin = req.headers.origin;
+    if (origin && !this.config.allowedOrigins.includes(origin)) throw new ForbiddenException('Origin not allowed');
+    const session = await findAuthSession(this.config, req.cookies?.[sessionCookieName(this.config)], this.config.sessionSecret);
+    if (session) {
+      const ctx = makeCtx(this.config, session.tenantId, `user:${session.userId}`);
+      await revokeAuthSession(ctx, { sessionId: session.sessionId, userId: session.userId, reason: 'Signed out' });
+    }
     res.clearCookie(sessionCookieName(this.config), baseCookie(this.config));
+    res.clearCookie(LOGIN_HINT_COOKIE, baseCookie(this.config));
     return { ok: true, logoutUrl: await this.oidc?.logoutUrl().catch(() => null) ?? null };
   }
 
@@ -41,6 +55,7 @@ export class AuthController {
   async signOutEverywhere(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
     const revoked = await revokeUserSessions(req.ctx, { userId: req.session.userId, reason: 'Signed out everywhere' });
     res.clearCookie(sessionCookieName(this.config), baseCookie(this.config));
+    res.clearCookie(LOGIN_HINT_COOKIE, baseCookie(this.config));
     return { ok: true, revoked };
   }
 
@@ -115,9 +130,9 @@ export class OidcController {
   @Public()
   @Rate('sign-in')
   @Get('start')
-  async start(@Query('returnTo') returnTo: unknown, @Res() res: Response) {
+  async start(@Query('returnTo') returnTo: unknown, @Req() req: Request, @Res() res: Response) {
     try {
-      const { url, sealed } = await this.oidc.begin(returnTo, this.config.clock.now().getTime());
+      const { url, sealed } = await this.oidc.begin(returnTo, this.config.clock.now().getTime(), safeLoginHint(req.cookies?.[LOGIN_HINT_COOKIE]));
       res.cookie(TRANSACTION_COOKIE, sealed, { ...baseCookie(this.config), maxAge: 10 * 60_000 });
       res.redirect(302, url);
     } catch (err) {
@@ -158,6 +173,7 @@ export class OidcController {
     const { token } = await createAuthSession(this.config, { tenantId: membership.tenantId, userId: identity.userId, membershipId: membership.membershipId, provider: 'oidc', mfa: login.mfa, secret: this.config.sessionSecret });
     res.clearCookie(TRANSACTION_COOKIE, baseCookie(this.config));
     setSessionCookie(res, this.config, token);
+    res.cookie(LOGIN_HINT_COOKIE, login.providerSubject, { ...baseCookie(this.config), maxAge: LOGIN_HINT_MS });
     res.redirect(302, `${this.appBase}${transaction.returnTo}`);
   }
 }
