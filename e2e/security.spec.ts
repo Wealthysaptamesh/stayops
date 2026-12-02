@@ -180,17 +180,18 @@ test.describe('sessions in the browser', () => {
     expect(replay.status()).toBe(401);
   });
 
+  // Sign-in brings the person back to the page they were on, so the address carries it. See ADR 0010.
   test('a signed-out visitor to a staff page is taken to sign in', async ({ page }) => {
     for (const path of ['/', '/today', '/staff']) {
       await page.goto(`${staff}${path}`);
-      await expect(page).toHaveURL(`${staff}/sign-in`);
+      await expect(page).toHaveURL((url) => url.origin === new URL(staff).origin && url.pathname === '/sign-in' && [null, '/today', '/staff'].includes(url.searchParams.get('returnTo')));
     }
   });
 
   test('a staff page with an ended session takes the person to sign in', async ({ page, context }) => {
     await context.addCookies([{ name: 'stayops_session', value: 'ended-session', url: staff }]);
     await page.goto(`${staff}/today`);
-    await expect(page).toHaveURL(`${staff}/sign-in`);
+    await expect(page).toHaveURL(`${staff}/sign-in?returnTo=%2Ftoday`);
   });
 
   test('the development picker says what it is', async ({ page }) => {

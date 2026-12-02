@@ -4,16 +4,26 @@
  * that never sticks must not loop. See docs/decisions/0010-google-sign-in.md.
  */
 
-/** Counts automatic tries. Short-lived, so a normal sign-in hours later starts afresh. */
+/**
+ * Counts automatic tries as `<count>.<first try, in Unix seconds>`. The window runs from the first try and does not
+ * restart with each one, so tries minutes apart never add up to a stop.
+ */
 export const AUTO_SIGN_IN_COOKIE = 'stayops_auto_sign_in';
 export const AUTO_SIGN_IN_LIMIT = 2;
 export const AUTO_SIGN_IN_WINDOW_S = 120;
 
-/** The number of this try, or null once the limit is reached. A missing or unreadable count is no tries yet. */
-export function nextAutoAttempt(cookie: string | undefined): number | null {
-  const tried = Number.parseInt(cookie ?? '', 10);
-  const count = Number.isFinite(tried) && tried > 0 ? tried : 0;
-  return count >= AUTO_SIGN_IN_LIMIT ? null : count + 1;
+/**
+ * The cookie for this try and how long it lasts, or null once the limit is reached inside the window. A missing or
+ * unreadable value, a window that has passed, or a first try in the future all start a new count.
+ */
+export function nextAutoAttempt(cookie: string | undefined, nowSeconds: number): { value: string; maxAge: number } | null {
+  const [countText = '', firstText = ''] = (cookie ?? '').split('.');
+  const count = Number.parseInt(countText, 10);
+  const first = Number.parseInt(firstText, 10);
+  const counting = count > 0 && first <= nowSeconds && nowSeconds - first < AUTO_SIGN_IN_WINDOW_S;
+  if (!counting) return { value: `1.${nowSeconds}`, maxAge: AUTO_SIGN_IN_WINDOW_S };
+  if (count >= AUTO_SIGN_IN_LIMIT) return null;
+  return { value: `${count + 1}.${first}`, maxAge: first + AUTO_SIGN_IN_WINDOW_S - nowSeconds };
 }
 
 export function shouldStartAutomatically(params: { mode: string; error?: string | undefined; signed_out?: string | undefined }): boolean {

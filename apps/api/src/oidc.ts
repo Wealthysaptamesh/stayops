@@ -14,6 +14,11 @@ export interface OidcSettings {
   mfaAmr: string[];
   /** acr values that prove MFA. Any one is enough, and they are requested at sign-in. */
   mfaAcr: string[];
+  /**
+   * Asks the provider to show its account chooser when this browser has no remembered account: on a new device and
+   * after signing out, so a shared computer can change person. A remembered account still goes straight through.
+   */
+  selectAccount?: boolean;
   /** Only for a local issuer in tests. Never allowed in production. */
   allowInsecureIssuer?: boolean;
 }
@@ -102,6 +107,13 @@ export class OidcService {
     this.configuration ??= client
       // The library trusts TLS to the token endpoint unless told otherwise. Checking the signature as well costs little.
       .discovery(new URL(this.settings.issuer), this.settings.clientId, this.settings.clientSecret, undefined, { execute: [client.enableNonRepudiationChecks, ...(this.settings.allowInsecureIssuer ? [client.allowInsecureRequests] : [])] })
+      .then((config) => {
+        // Discovery forgives a trailing slash, but the issuer is part of every linked subject. A near miss would refuse
+        // everyone as not linked, so it stops here with a message that says why.
+        const reported = config.serverMetadata().issuer;
+        if (reported !== this.settings.issuer) throw new Error(`OIDC_ISSUER must be exactly ${reported}, as the provider reports it`);
+        return config;
+      })
       .catch((err: unknown) => {
         // Try discovery again on the next sign-in rather than failing until a restart.
         this.configuration = undefined;
@@ -121,7 +133,7 @@ export class OidcService {
       code_challenge: await client.calculatePKCECodeChallenge(transaction.verifier),
       code_challenge_method: 'S256',
       ...(this.settings.mfaAcr.length ? { acr_values: this.settings.mfaAcr.join(' ') } : {}),
-      ...(loginHint ? { login_hint: loginHint } : {}),
+      ...(loginHint ? { login_hint: loginHint } : this.settings.selectAccount ? { prompt: 'select_account' } : {}),
     });
     return { url: url.href, sealed: sealTransaction(transaction, this.secret) };
   }
@@ -139,6 +151,6 @@ export class OidcService {
   async logoutUrl(): Promise<string | null> {
     const config = await this.config();
     if (!config.serverMetadata().end_session_endpoint) return null;
-    return client.buildEndSessionUrl(config, { post_logout_redirect_uri: `${this.settings.appBaseUrl}/sign-in`, client_id: this.settings.clientId }).href;
+    return client.buildEndSessionUrl(config, { post_logout_redirect_uri: `${this.settings.appBaseUrl}/sign-in?signed_out=1`, client_id: this.settings.clientId }).href;
   }
 }

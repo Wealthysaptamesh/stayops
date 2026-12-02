@@ -8,6 +8,20 @@ export const SIGNED_OUT_PATH = '/sign-in?signed_out=1';
 
 const START = '/api/auth/oidc/start';
 
+let signingOut = false;
+
+/**
+ * Called as sign-out begins. From then on a request that fails because the session just ended must not send the
+ * person to sign in: that would start a new sign-in and put the same person straight back in.
+ */
+export function startSigningOut(): void {
+  signingOut = true;
+}
+
+export function signInRedirectAllowed(): boolean {
+  return !signingOut;
+}
+
 /** The API's rule: a path on this site, never one that a browser would read as another site. */
 function sameSitePath(value: string | null | undefined): string | null {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\r\n]/.test(value)) return null;

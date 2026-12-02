@@ -30,10 +30,14 @@ describe('automatic sign-in', () => {
     expect(shouldStartAutomatically({ mode: 'unavailable' })).toBe(false);
   });
   it('allows two tries in a short time, then stops', () => {
-    expect(nextAutoAttempt(undefined)).toBe(1);
-    expect(nextAutoAttempt('1')).toBe(2);
-    expect(nextAutoAttempt('2')).toBeNull();
-    expect(nextAutoAttempt('junk')).toBe(1);
+    expect(nextAutoAttempt(undefined, 1000)).toEqual({ value: '1.1000', maxAge: 120 });
+    expect(nextAutoAttempt('1.1000', 1050)).toEqual({ value: '2.1000', maxAge: 70 });
+    expect(nextAutoAttempt('2.1000', 1100)).toBeNull();
+    expect(nextAutoAttempt('junk', 1000)).toEqual({ value: '1.1000', maxAge: 120 });
+  });
+  it('counts from the first try, so tries spread over minutes never add up to a stop', () => {
+    expect(nextAutoAttempt('2.1000', 1120)).toEqual({ value: '1.1120', maxAge: 120 });
+    expect(nextAutoAttempt('2.1000', 999)).toEqual({ value: '1.999', maxAge: 120 });
   });
 });
 
@@ -42,10 +46,11 @@ describe('the continue route', () => {
     const res = await GET(new NextRequest('http://localhost:3000/sign-in/continue?returnTo=%2Frooms'));
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(`http://localhost:3000${START}?returnTo=%2Frooms`);
-    expect(res.cookies.get(AUTO_SIGN_IN_COOKIE)?.value).toBe('1');
+    expect(res.cookies.get(AUTO_SIGN_IN_COOKIE)?.value).toMatch(/^1\.\d+$/);
+    expect(res.cookies.get(AUTO_SIGN_IN_COOKIE)).toMatchObject({ path: '/sign-in', httpOnly: true, sameSite: 'lax', maxAge: 120 });
   });
   it('shows the button instead of looping', async () => {
-    const res = await GET(new NextRequest('http://localhost:3000/sign-in/continue?returnTo=%2Frooms', { headers: { cookie: `${AUTO_SIGN_IN_COOKIE}=2` } }));
+    const res = await GET(new NextRequest('http://localhost:3000/sign-in/continue?returnTo=%2Frooms', { headers: { cookie: `${AUTO_SIGN_IN_COOKIE}=2.${Math.floor(Date.now() / 1000)}` } }));
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('http://localhost:3000/sign-in?error=loop&returnTo=%2Frooms');
   });

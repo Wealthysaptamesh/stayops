@@ -292,6 +292,7 @@ The code is provider-neutral. After this deploy, production auto-redirects to Au
   - Sign-out shows "You are signed out".
   - `/sign-in?error=failed` shows the refusal and does not move.
 - [ ] **Step 3:** Ask the owner to merge, which deploys production. Then confirm production behaves as in Step 2.
+- [ ] **Note (final review):** sign-out with Auth0 now returns to `/sign-in?signed_out=1`. Before the preview check, add `https://app.stayops.co.in/sign-in?signed_out=1` (and the preview's equivalent) to the Auth0 application's Allowed Logout URLs, with approval, or Auth0 refuses the logout redirect.
 
 ### Task 5: Prove Google end to end locally
 
@@ -339,6 +340,7 @@ Each step that changes production waits for the owner's "yes" in chat at that mo
   - set `OIDC_CLIENT_ID`;
   - set `OIDC_CLIENT_SECRET`, from the user's clipboard through stdin;
   - set `OIDC_MFA_ROLES=none`;
+  - set `OIDC_SELECT_ACCOUNT=true` (added by the final review's fix pass);
   - remove `OIDC_MFA_ACR` and `OIDC_MFA_AMR`.
 
   Then redeploy stayops-api. Open sessions keep working, because sessions do not depend on the provider.

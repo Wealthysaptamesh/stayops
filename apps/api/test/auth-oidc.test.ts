@@ -9,7 +9,7 @@ import { startOidcTestIssuer, type OidcTestIssuer } from '../../../test-support/
 import { sessionCookieName } from '../src/access';
 import { createApp } from '../src/app';
 import { baseCookie } from '../src/auth.controller';
-import { externalSubject, LOGIN_HINT_COOKIE, mfaProven, openTransaction, safeReturnPath, sealTransaction, TRANSACTION_COOKIE } from '../src/oidc';
+import { externalSubject, LOGIN_HINT_COOKIE, mfaProven, OidcService, openTransaction, safeReturnPath, sealTransaction, TRANSACTION_COOKIE } from '../src/oidc';
 
 const secret = 'test-session-secret-for-oidc-tests-only';
 const APP_BASE = 'http://localhost:3000';
@@ -19,7 +19,7 @@ let app: INestApplication;
 let server: Parameters<typeof request>[0];
 let h: TestHotel;
 
-const oidcSettings = () => ({ issuer: issuer.issuer, clientId: issuer.clientId, clientSecret: issuer.clientSecret, appBaseUrl: APP_BASE, mfaRoles: ['owner', 'manager', 'accountant'] as Role[], mfaAmr: ['mfa'], mfaAcr: [], allowInsecureIssuer: true });
+const oidcSettings = () => ({ issuer: issuer.issuer, clientId: issuer.clientId, clientSecret: issuer.clientSecret, appBaseUrl: APP_BASE, mfaRoles: ['owner', 'manager', 'accountant'] as Role[], mfaAmr: ['mfa'], mfaAcr: [], selectAccount: true, allowInsecureIssuer: true });
 
 async function linkUser(role: Role, tenantHotel: TestHotel = h) {
   const sub = `sub-${randomUUID()}`;
@@ -120,6 +120,13 @@ describe('signing in with an identity provider', () => {
   });
 });
 
+describe('the configured issuer', () => {
+  it('must be exactly what the provider reports, because it is part of every linked subject', async () => {
+    const drifted = new OidcService({ ...oidcSettings(), issuer: `${issuer.issuer}/` }, secret);
+    await expect(drifted.begin('/', Date.now())).rejects.toThrow('OIDC_ISSUER must be exactly');
+  });
+});
+
 describe('returning after sign-in', () => {
   it('never returns to the sign-in page, which would start another sign-in', async () => {
     const user = await linkUser('reception');
@@ -153,6 +160,32 @@ describe('remembering who signed in on this browser', () => {
     const { agent } = await signIn({ sub: user.sub });
     await agent.post('/v1/auth/sign-out').expect(200);
     expect(hintOf((await agent.get('/v1/auth/oidc/start').expect(302)).headers.location as string)).toBeNull();
+  });
+
+  it('lets a browser with no remembered account choose one, so a shared computer can change person', async () => {
+    const started = await request(server).get('/v1/auth/oidc/start').expect(302);
+    expect(new URL(started.headers.location as string).searchParams.get('prompt')).toBe('select_account');
+  });
+
+  it('goes straight through for the remembered account', async () => {
+    const user = await linkUser('reception');
+    const { agent } = await signIn({ sub: user.sub });
+    expect(new URL((await agent.get('/v1/auth/oidc/start').expect(302)).headers.location as string).searchParams.get('prompt')).toBeNull();
+  });
+
+  it('forgets the account at sign-out even when the session has already ended', async () => {
+    const user = await linkUser('reception');
+    const { agent } = await signIn({ sub: user.sub });
+    await testAdmin().query(`UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1`, [user.userId]);
+    await agent.post('/v1/auth/sign-out').expect(200);
+    expect(hintOf((await agent.get('/v1/auth/oidc/start').expect(302)).headers.location as string)).toBeNull();
+  });
+
+  it('refuses sign-out from another site', async () => {
+    const user = await linkUser('reception');
+    const { agent } = await signIn({ sub: user.sub });
+    await agent.post('/v1/auth/sign-out').set('Origin', 'https://evil.example').expect(403);
+    await agent.get('/v1/auth/session').expect(200);
   });
 
   it('ignores a hint that is not a plain identifier', async () => {
@@ -269,6 +302,8 @@ describe('revocable sessions', () => {
     await request(server).get('/v1/auth/session').set('Cookie', copied).expect(200);
     const out = await agent.post('/v1/auth/sign-out').expect(200);
     expect(out.body.logoutUrl).toContain(`${issuer.issuer}/logout`);
+    // Back to the signed-out page, which stays put. Plain /sign-in would start signing in again.
+    expect(new URL(out.body.logoutUrl as string).searchParams.get('post_logout_redirect_uri')).toBe(`${APP_BASE}/sign-in?signed_out=1`);
     await request(server).get('/v1/auth/session').set('Cookie', copied).expect(401);
   });
 

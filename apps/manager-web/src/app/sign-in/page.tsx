@@ -66,6 +66,8 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
             {picker ? 'Choose a demonstration account' : signedOut ? 'You are signed out' : 'Sign in'}
           </h1>
           {picker && <p className="mt-1 text-sm text-muted">Synthetic hotels and synthetic data. Each role sees only what that role is allowed to see.</p>}
+          {/* Google has no way to end its own session from here, so say so: a shared computer may still be signed in to it. */}
+          {signedOut && !picker && <p className="mt-1 text-sm text-[#647081]">You may still be signed in to Google on this browser. Signing in again lets you choose the account.</p>}
         </div>
         {refusal && <Notice tone="error" className="w-full text-left">{refusal}</Notice>}
         {picker && (

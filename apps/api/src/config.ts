@@ -69,7 +69,9 @@ function oidcSettings(env: NodeJS.ProcessEnv, production: boolean): OidcSettings
   const mfaAcr = list(env.OIDC_MFA_ACR);
   const mfaAmr = env.OIDC_MFA_AMR === undefined ? ['mfa'] : list(env.OIDC_MFA_AMR);
   if (mfaRoles.length && !mfaAcr.length && !mfaAmr.length) throw new Error('OIDC_MFA_ROLES needs OIDC_MFA_AMR or OIDC_MFA_ACR, or nobody in those roles could sign in');
-  return { issuer, clientId, clientSecret, appBaseUrl: appBaseUrl.replace(/\/$/, ''), mfaRoles, mfaAmr, mfaAcr, allowInsecureIssuer: !issuerIsHttps };
+  const selectAccount = env.OIDC_SELECT_ACCOUNT?.trim() || 'false';
+  if (selectAccount !== 'true' && selectAccount !== 'false') throw new Error('OIDC_SELECT_ACCOUNT must be true or false');
+  return { issuer, clientId, clientSecret, appBaseUrl: appBaseUrl.replace(/\/$/, ''), mfaRoles, mfaAmr, mfaAcr, selectAccount: selectAccount === 'true', allowInsecureIssuer: !issuerIsHttps };
 }
 
 /**

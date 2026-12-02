@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { ClockCard } from '@/components/clock-card';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { SIGNED_OUT_PATH } from '@/lib/sign-in-path';
+import { SIGNED_OUT_PATH, startSigningOut } from '@/lib/sign-in-path';
 
 const STEP: Partial<Record<HousekeepingStatus, { status: HousekeepingStatus; label: string; help: string }>> = {
   dirty: { status: 'cleaning', label: 'Start cleaning', help: 'Not started' },
@@ -44,6 +44,7 @@ export default function StaffTasksPage() {
   });
 
   async function signOut() {
+    startSigningOut();
     await api('/auth/sign-out', { method: 'POST' }).catch(() => undefined);
     window.location.assign(SIGNED_OUT_PATH);
   }
