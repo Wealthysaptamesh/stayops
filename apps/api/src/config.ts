@@ -59,7 +59,11 @@ function oidcSettings(env: NodeJS.ProcessEnv, production: boolean): OidcSettings
   const issuerIsHttps = issuer.startsWith('https://');
   if (!issuerIsHttps && (production || !isLoopbackUrl(issuer))) throw new Error('OIDC_ISSUER must use https. Only a local test issuer may use http, and never in production');
   if (production && !appBaseUrl.startsWith('https://')) throw new Error('APP_BASE_URL must use https in production');
-  const mfaRoles = (env.OIDC_MFA_ROLES === undefined ? ['owner', 'manager', 'accountant'] : list(env.OIDC_MFA_ROLES)) as Role[];
+  // `none` says no role needs MFA proof, for a provider whose tokens never carry it. Vercel will not store an empty value.
+  // See docs/decisions/0010-google-sign-in.md.
+  const named = env.OIDC_MFA_ROLES === undefined ? ['owner', 'manager', 'accountant'] : list(env.OIDC_MFA_ROLES);
+  if (named.includes('none') && named.length > 1) throw new Error('OIDC_MFA_ROLES=none cannot be combined with roles');
+  const mfaRoles = (named.includes('none') ? [] : named) as Role[];
   const unknown = mfaRoles.filter((r) => !ROLES.includes(r));
   if (unknown.length) throw new Error(`OIDC_MFA_ROLES names unknown roles: ${unknown.join(', ')}`);
   const mfaAcr = list(env.OIDC_MFA_ACR);
