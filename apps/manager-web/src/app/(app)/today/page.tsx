@@ -1,13 +1,13 @@
 'use client';
 
 import type { MovementRow, TodayView } from '@stayops/services';
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, Notice, PageHeader, Stat, clsx } from '@stayops/ui';
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, Notice, Stat, clsx } from '@stayops/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, AlertTriangle, ChevronRight, CircleDollarSign, Info } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, ApiError, errorMessage } from '@/lib/api';
-import { CONDITION_LABEL, CONDITION_TONE, dateLabel, money, SOURCE_LABEL, STATUS_LABEL, STATUS_TONE } from '@/lib/format';
+import { CONDITION_LABEL, CONDITION_TONE, money, SOURCE_LABEL, STATUS_LABEL, STATUS_TONE } from '@/lib/format';
 import { useSession } from '@/lib/session';
 
 const SEVERITY = {
@@ -140,16 +140,9 @@ export default function TodayPage() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <PageHeader
-        title="Today"
-        description={
-          <>
-            Business date {dateLabel(data.businessDate)}
-            {data.lastClosedDate ? ` · last closed ${dateLabel(data.lastClosedDate)}` : ''}
-          </>
-        }
-        action={can('day_close.read') && <Link href="/finance/day-close" className="inline-flex h-10 items-center rounded-[var(--radius-control)] border border-line-strong bg-surface px-4 text-sm font-medium hover:bg-subtle">Close the day</Link>}
-      />
+      {/* The visible header was removed at the owner's request. The business date stays in the top bar, and the daily
+          close stays under Finance, Day close. The heading remains for screen readers. */}
+      <h1 className="sr-only">Today</h1>
       {actionError && <Notice tone="error" action={<Button size="sm" variant="ghost" onClick={() => setActionError(null)}>Dismiss</Button>}>{actionError}</Notice>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Rooms occupied" value={`${data.rooms.occupied} of ${data.rooms.total}`} sub={`${data.rooms.available} left to sell tonight${data.rooms.outOfOrder ? `, ${data.rooms.outOfOrder} out of order` : ''}`} href="/calendar" />
