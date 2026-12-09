@@ -11,6 +11,7 @@ export * from './views';
 export * from './errors';
 export * from './close-fence';
 export * from './property';
+export * from './tax-settings';
 export * from './companies';
 export * from './quotes';
 export * from './reservations';

@@ -8,6 +8,7 @@ import { conflict, DomainError, invalid, notFound } from './errors';
 import { ACCOUNTS, postJournal, taxAccountCode } from './ledger';
 import { loadTaxRules } from './quotes';
 import { audit, emit, idempotent, rowsOf } from './support';
+import { requireTaxConfigured } from './tax-settings';
 
 type Folio = typeof schema.folios.$inferSelect;
 
@@ -46,6 +47,7 @@ export interface ChargeInput {
 /** Posts a charge under its stable identity. Replaying the same identity posts nothing and returns null. */
 export async function postChargeTx(tx: Tx, ctx: Ctx, input: ChargeInput): Promise<string | null> {
   const { folio, tax } = input;
+  if (input.kind === 'room') await requireTaxConfigured(tx, folio.propertyId);
   const sign = tax.grossMinor < 0 ? -1 : 1;
   const side = (amount: number) => (sign > 0 ? { credit: amount } : { debit: amount });
   const contra = (amount: number) => (sign > 0 ? { debit: amount } : { credit: amount });

@@ -39,6 +39,19 @@ export class PropertyController {
     return s.getProductAvailability(req.ctx, propertyId, requireDate(from, 'from'), requireDate(to, 'to'));
   }
 
+  @Get('tax-settings')
+  @Perm('property.read')
+  taxSettings(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string) {
+    return s.getTaxSettings(req.ctx, propertyId);
+  }
+
+  @Post('tax-settings')
+  @Perm('tax.manage')
+  setTaxSettings(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Body() body: unknown) {
+    const input = c.taxSettingsSchema.parse(body);
+    return s.setTaxSettings(req.ctx, { propertyId, gstStatus: input.gstStatus, gstin: input.gstin ?? null, ...(input.roomSlabs ? { roomSlabs: input.roomSlabs.map((x) => ({ fromMinor: x.fromMinor, belowMinor: x.belowMinor, rateBp: x.rateBp, ...(x.note ? { note: x.note } : {}) })) } : {}) });
+  }
+
   @Post('maintenance')
   @Perm('inventory.block')
   maintenance(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Body() body: unknown) {

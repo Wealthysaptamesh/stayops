@@ -76,6 +76,8 @@ export const properties = pgTable(
     name: text('name').notNull(),
     legalName: text('legal_name').notNull(),
     taxRegistration: text('tax_registration'),
+    /** unset, registered or not_registered. Room charges are refused while unset. */
+    gstStatus: text('gst_status').notNull().default('unset'),
     address: text('address').notNull().default(''),
     timezone: text('timezone').notNull().default('Asia/Kolkata'),
     currency: text('currency').notNull().default('INR'),

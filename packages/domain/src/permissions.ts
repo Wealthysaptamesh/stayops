@@ -58,6 +58,10 @@ export const PERMISSIONS = [
   'bill.pay',
   'settlement.manage',
   'import.manage',
+  /** GST registration and tax rates. Owner and accountant only. */
+  'tax.manage',
+  /** Closing a day past a failed check. Owner only. */
+  'day_close.waive',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -125,12 +129,13 @@ const MANAGER: Permission[] = [
 ];
 
 const GRANTS: Record<Role, ReadonlySet<Permission>> = {
-  owner: new Set(MANAGER),
+  owner: new Set<Permission>([...MANAGER, 'tax.manage', 'day_close.waive']),
   manager: new Set(MANAGER),
   reception: new Set(FRONT_DESK),
   revenue: new Set<Permission>(['property.read', 'inventory.read', 'pricing.read', 'pricing.commit', 'distribution.read', 'report.read', 'attendance.self', 'group.read', 'group.manage']),
   housekeeper: new Set<Permission>(['property.read', 'housekeeping.read', 'housekeeping.transition', 'attendance.self']),
   accountant: new Set<Permission>([
+    'tax.manage',
     'property.read',
     'folio.read',
     'expense.create',
