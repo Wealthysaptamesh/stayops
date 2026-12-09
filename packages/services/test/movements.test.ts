@@ -37,6 +37,7 @@ describe('arrivals and departures', () => {
     const checks = await getCloseChecks(h.ctx, h.propertyId);
     const refs = (code: string) => checks.find((c) => c.code === code)?.refs ?? [];
     expect(refs('unresolved_arrivals').sort()).toEqual(today.arrivals.filter((a) => a.status === 'confirmed').map((a) => a.code).sort());
-    expect(refs('unresolved_departures')).toEqual(today.departures.filter((d) => d.status === 'checked_in').map((d) => d.code));
+    expect(refs('unresolved_departures')).toEqual(today.departures.filter((d) => d.status === 'checked_in' && d.daysOverdue === 0).map((d) => d.code));
+    expect(refs('overdue_departures')).toEqual(today.departures.filter((d) => d.status === 'checked_in' && d.daysOverdue > 0).map((d) => d.code));
   });
 });

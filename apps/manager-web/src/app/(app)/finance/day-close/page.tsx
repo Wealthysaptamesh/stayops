@@ -11,6 +11,7 @@ import { useSession } from '@/lib/session';
 
 /** Same minimum the API enforces. */
 const MIN_REASON = 10;
+const itemKey = (code: string, ref: string) => `${code}:${ref}`;
 
 interface Overview {
   businessDate: string;
@@ -40,11 +41,13 @@ export default function DayClosePage() {
   if (query.isPending) return <Card><Loading label="Checking the day" rows={8} /></Card>;
   if (query.isError) return <ErrorState message={errorMessage(query.error)} onRetry={() => query.refetch()} />;
   const d = query.data;
-  const blocking = d.checks.filter((c) => c.severity === 'blocking');
-  const warnings = d.checks.filter((c) => c.severity === 'warning');
   // Closing past a failed check is the owner's decision, and each reason has to say why.
   const canWaive = can('day_close.waive');
-  const missing = warnings.filter((c) => (waivers[c.code]?.trim().length ?? 0) < MIN_REASON);
+  const reasoned = (key: string) => (waivers[key]?.trim().length ?? 0) >= MIN_REASON;
+  // Overdue departures and unpaid balances block, unless the owner gives a reason for each one.
+  const blocking = d.checks.filter((c) => c.severity === 'blocking' && !(canWaive && c.waivablePerItem && c.refs.every((ref) => reasoned(itemKey(c.code, ref)))));
+  const warnings = d.checks.filter((c) => c.severity === 'warning');
+  const missing = warnings.filter((c) => !reasoned(c.code));
   const canRun = can('day_close.run') && blocking.length === 0 && (warnings.length === 0 || (canWaive && missing.length === 0));
   const c = property.currency;
 
@@ -74,6 +77,31 @@ export default function DayClosePage() {
                     <span className="text-sm font-medium">{check.message}</span>
                     {check.count > 1 && <span className="tabular text-xs text-muted">({check.count})</span>}
                   </div>
+                  {check.waivablePerItem && canWaive && (
+                    <ul className="flex flex-col gap-2 md:col-span-2">
+                      {check.refs.map((ref) => {
+                        const detail = check.details?.[ref];
+                        const key = itemKey(check.code, ref);
+                        return (
+                          <li key={ref} className="grid gap-2 rounded-[var(--radius-control)] border border-line p-3 md:grid-cols-[1fr_22rem] md:items-center">
+                            <p className="text-sm">
+                              <span className="font-medium">{detail?.label ?? ref}</span>
+                              <span className="text-muted"> · {ref}</span>
+                              {detail && (
+                                <span className="block text-xs font-medium text-danger">
+                                  {detail.daysOverdue === 1 ? '1 day overdue' : `${detail.daysOverdue} days overdue`}
+                                  {detail.amountMinor > 0 && ` · ${money(detail.amountMinor, property.currency)} due`}
+                                </span>
+                              )}
+                            </p>
+                            <Field label="Reason to close past this one" hint={`At least ${MIN_REASON} characters. Recorded with your name.`}>
+                              {(p) => <Input {...p} value={waivers[key] ?? ''} onChange={(e) => setWaivers((w) => ({ ...w, [key]: e.target.value }))} placeholder="Why this can wait" />}
+                            </Field>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                   {check.severity === 'warning' && canWaive && (
                     <Field label="Reason to close anyway" hint={`At least ${MIN_REASON} characters. Recorded with your name.`}>
                       {(p) => <Input {...p} value={waivers[check.code] ?? ''} onChange={(e) => setWaivers((w) => ({ ...w, [check.code]: e.target.value }))} placeholder="Why this can wait" />}

@@ -1,12 +1,12 @@
 import { schema, withTenant } from '@stayops/db';
-import { addDays, diffDays, type RoomCondition } from '@stayops/domain';
+import { addDays, diffDays, formatMoney, type RoomCondition } from '@stayops/domain';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { invalid, notFound } from './errors';
 import { bookedReservations, describeException, getConnectionHealth, type ConnectionHealth } from './distribution';
 import { roomTypeOccupancyTx } from './inventory/occupancy';
 import { waiverSummaryTx, WAIVER_STREAK_ALERT, type WaiverSummary } from './day-close';
-import { FOLIO_BALANCE, movementsForDate, type Movement } from './movements';
+import { FOLIO_BALANCE, movementsForDate, overdueForDate, type Movement } from './movements';
 import { loadProperty } from './property';
 import { rowsOf } from './support';
 
@@ -136,16 +136,25 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
         attention.push({ kind: 'room_not_ready_for_arrival', severity: 'urgent', title: `Room ${a.rooms.join(', ')} is not ready`, detail: `${a.guestName} arrives today`, href: `/reservations/${a.reservationId}` });
       }
     }
-    const overdue = rowsOf<{ id: string; code: string; guest: string }>(
-      await tx.execute(sql`SELECT DISTINCT r.id, r.code, g.full_name AS guest FROM reservation_items i
-        JOIN reservations r ON r.tenant_id = i.tenant_id AND r.id = i.reservation_id JOIN guests g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
-        WHERE i.tenant_id = ${tid}::uuid AND i.property_id = ${propertyId}::uuid AND i.status = 'checked_in' AND i.check_out < ${d}::date`),
-    );
+    // The same overdue items Day close blocks on, with how late they are and what is owed.
+    const overdue = await overdueForDate(tx, ctx, propertyId, d);
+    const late = (n: number) => (n === 1 ? '1 day overdue' : `${n} days overdue`);
+    const owed = (minor: number) => (minor > 0 ? ` · ${formatMoney(minor, property.currency)} due` : '');
     const INDIVIDUAL_OVERDUE = 3;
-    for (const o of overdue.slice(0, INDIVIDUAL_OVERDUE)) attention.push({ kind: 'overdue_departure', severity: 'urgent', title: `${o.guest} is past their departure date`, detail: `Reservation ${o.code}`, href: `/reservations/${o.id}` });
-    if (overdue.length > INDIVIDUAL_OVERDUE) {
-      const more = overdue.length - INDIVIDUAL_OVERDUE;
+    for (const o of overdue.departures.slice(0, INDIVIDUAL_OVERDUE)) {
+      attention.push({ kind: 'overdue_departure', severity: 'urgent', title: `${o.guestName} is past their departure date`, detail: `${late(o.daysOverdue)}${owed(o.amountMinor)} · Reservation ${o.code}`, href: `/reservations/${o.reservationId}` });
+    }
+    if (overdue.departures.length > INDIVIDUAL_OVERDUE) {
+      const more = overdue.departures.length - INDIVIDUAL_OVERDUE;
       attention.push({ kind: 'overdue_summary', severity: 'urgent', title: `${more} more guest${more === 1 ? ' is' : 's are'} past their departure date`, detail: 'Check them out or extend their stays', href: '/reservations?status=checked_in' });
+    }
+    for (const u of overdue.unpaid.slice(0, INDIVIDUAL_OVERDUE)) {
+      attention.push({ kind: 'unpaid_after_departure', severity: 'urgent', title: `${u.guestName} left owing ${formatMoney(u.amountMinor, property.currency)}`, detail: `${u.daysOverdue === 0 ? 'Left today' : `${late(u.daysOverdue)} since departure`} · Reservation ${u.code}`, href: `/reservations/${u.reservationId}` });
+    }
+    if (overdue.unpaid.length > INDIVIDUAL_OVERDUE) {
+      const more = overdue.unpaid.length - INDIVIDUAL_OVERDUE;
+      const total = overdue.unpaid.slice(INDIVIDUAL_OVERDUE).reduce((n, u) => n + u.amountMinor, 0);
+      attention.push({ kind: 'unpaid_summary', severity: 'urgent', title: `${more} more guest${more === 1 ? '' : 's'} left with ${formatMoney(total, property.currency)} unpaid`, detail: 'Collect it or record why it stays open', href: '/finance/balances' });
     }
 
     const failedPublications = connections.reduce((s, c) => s + c.failed + c.unknown, 0);

@@ -89,3 +89,50 @@ export async function movementsForDate(tx: Tx, ctx: Ctx, propertyId: string, bus
   }
   return { arrivals, departures };
 }
+
+/** Something owed to the hotel that is past its date: a guest still in house after departure, or money unpaid after it. */
+export interface OverdueItem {
+  reservationId: string;
+  code: string;
+  guestName: string;
+  daysOverdue: number;
+  /** What the guest still owes, in minor units. */
+  amountMinor: number;
+}
+
+export interface Overdue {
+  /** In house past the departure date. */
+  departures: OverdueItem[];
+  /** Checked out with the guest's own folio still owing. Company, agent and OTA receivables are not included. */
+  unpaid: OverdueItem[];
+}
+
+/** Read one way for Today and Day close, so what blocks the close is exactly what Today shows. */
+export async function overdueForDate(tx: Tx, ctx: Ctx, propertyId: string, businessDate: string): Promise<Overdue> {
+  const { departures } = await movementsForDate(tx, ctx, propertyId, businessDate);
+  const seen = new Set<string>();
+  const overdueDepartures: OverdueItem[] = [];
+  for (const m of departures) {
+    if (m.itemStatus !== 'checked_in' || m.daysOverdue === 0 || seen.has(m.reservationId)) continue;
+    seen.add(m.reservationId);
+    overdueDepartures.push({ reservationId: m.reservationId, code: m.code, guestName: m.guestName, daysOverdue: m.daysOverdue, amountMinor: Math.max(0, m.balanceMinor) });
+  }
+  const unpaid = rowsOf<{ id: string; code: string; guest: string; departed: string; balance: number }>(
+    await tx.execute(sql`
+      SELECT r.id, r.code, g.full_name AS guest, ${FOLIO_BALANCE} AS balance,
+        (SELECT max(COALESCE(i.actual_departure, i.check_out)) FROM reservation_items i WHERE i.tenant_id = r.tenant_id AND i.reservation_id = r.id) AS departed
+      FROM folios f
+      JOIN reservations r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id
+      JOIN guests g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+      WHERE f.tenant_id = ${ctx.tenantId}::uuid AND f.property_id = ${propertyId}::uuid AND f.payer_type = 'guest'
+        AND r.status = 'checked_out' AND ${FOLIO_BALANCE} > 0
+        -- An opening balance imported from an earlier system has no stay, so it is not a guest who just left.
+        AND EXISTS (SELECT 1 FROM reservation_items i WHERE i.tenant_id = r.tenant_id AND i.reservation_id = r.id)
+      ORDER BY ${FOLIO_BALANCE} DESC`),
+  );
+  const days = (from: string) => Math.max(0, Math.round((Date.parse(`${businessDate}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000));
+  return {
+    departures: overdueDepartures,
+    unpaid: unpaid.map((u) => ({ reservationId: u.id, code: u.code, guestName: u.guest, daysOverdue: days(String(u.departed).slice(0, 10)), amountMinor: Number(u.balance) })),
+  };
+}

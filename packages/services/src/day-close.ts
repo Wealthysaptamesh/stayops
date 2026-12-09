@@ -3,7 +3,7 @@ import { addDays, businessDateFor, can, roundHalfUpDiv, type Role } from '@stayo
 import { and, eq, ne, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { conflict, forbidden, invalid, notFound } from './errors';
-import { movementsForDate } from './movements';
+import { movementsForDate, overdueForDate, type OverdueItem } from './movements';
 import { loadProperty } from './property';
 import { ensureEarnedChargesPosted } from './stay';
 import { audit, emit, rowsOf } from './support';
@@ -14,7 +14,17 @@ export interface CloseCheck {
   message: string;
   count: number;
   refs: string[];
+  /**
+   * A blocking check the owner may still close past, one item at a time: each ref needs its own reason, under the
+   * waiver key `<code>:<ref>`.
+   */
+  waivablePerItem?: boolean;
+  /** Per ref, what Today shows: days overdue and the amount. */
+  details?: Record<string, { label: string; daysOverdue: number; amountMinor: number }>;
 }
+
+/** The waiver key for one item of a per-item check. */
+export const itemWaiverKey = (code: string, ref: string) => `${code}:${ref}`;
 
 export interface CloseSnapshot {
   businessDate: string;
@@ -106,9 +116,26 @@ async function collectChecks(tx: Tx, ctx: Ctx, propertyId: string, date: string)
   add(
     'unresolved_departures',
     'warning',
-    'Departures past their date and not checked out',
-    [...new Set(movements.departures.filter((m) => m.itemStatus === 'checked_in').map((m) => m.code))],
+    'Departures due today and not checked out',
+    [...new Set(movements.departures.filter((m) => m.itemStatus === 'checked_in' && m.daysOverdue === 0).map((m) => m.code))],
   );
+  // Past-date departures and money left unpaid after departure block the close. The owner can close past them one by
+  // one, each with its own reason, so nothing is carried forward unnamed.
+  const overdue = await overdueForDate(tx, ctx, propertyId, date);
+  // A waiver given for one item at an earlier close stands until the item is resolved, so the owner is not asked
+  // again every night. Those items stay listed, as information.
+  const waivedBefore = new Set(
+    rowsOf<{ k: string }>(await tx.execute(sql`SELECT DISTINCT jsonb_object_keys(waivers) AS k FROM day_close_runs WHERE tenant_id = ${tid}::uuid AND property_id = ${propertyId}::uuid AND status = 'closed' AND business_date < ${date}::date`)).map((r) => r.k),
+  );
+  const perItem = (code: string, message: string, items: OverdueItem[]) => {
+    const detail = (list: OverdueItem[]) => Object.fromEntries(list.map((i) => [i.code, { label: i.guestName, daysOverdue: i.daysOverdue, amountMinor: i.amountMinor }]));
+    const fresh = items.filter((i) => !waivedBefore.has(itemWaiverKey(code, i.code)));
+    const carried = items.filter((i) => waivedBefore.has(itemWaiverKey(code, i.code)));
+    if (fresh.length) checks.push({ code, severity: 'blocking', message, count: fresh.length, refs: fresh.map((i) => i.code), waivablePerItem: true, details: detail(fresh) });
+    if (carried.length) checks.push({ code: `${code}_waived`, severity: 'info', message: `${message}, waived at an earlier close and still open`, count: carried.length, refs: carried.map((i) => i.code), details: detail(carried) });
+  };
+  perItem('overdue_departures', 'Guests in house past their departure date', overdue.departures);
+  perItem('unpaid_balances', 'Guests who left with a balance unpaid', overdue.unpaid);
   add(
     'open_cash_shifts',
     'warning',
@@ -178,8 +205,14 @@ interface BeginInput {
 export const MIN_WAIVER_REASON = 10;
 
 function assertChecksPass(checks: CloseCheck[], waivers: Record<string, string>, actorRole?: Role): void {
-  const blocking = checks.filter((c) => c.severity === 'blocking');
+  const reasoned = (key: string) => (waivers[key]?.trim().length ?? 0) >= (actorRole === undefined ? 1 : MIN_WAIVER_REASON);
+  // A per-item check passes only when every one of its items has its own reason. Otherwise it blocks like any other.
+  const blocking = checks.filter((c) => c.severity === 'blocking' && !(c.waivablePerItem && c.refs.every((ref) => reasoned(itemWaiverKey(c.code, ref)))));
   if (blocking.length) throw conflict('close_blocked', 'Close is blocked until these are fixed', { checks: blocking });
+  const itemWaived = checks.filter((c) => c.severity === 'blocking' && c.waivablePerItem);
+  if (itemWaived.length && actorRole !== undefined && !can(actorRole, 'day_close.waive')) {
+    throw forbidden('Only the owner can close the day past a failed check. Fix the checks, or ask the owner to close.');
+  }
   const warnings = checks.filter((c) => c.severity === 'warning');
   if (warnings.length && actorRole !== undefined && !can(actorRole, 'day_close.waive')) {
     throw forbidden('Only the owner can close the day past a failed check. Fix the checks, or ask the owner to close.');
@@ -209,6 +242,11 @@ async function begin(ctx: Ctx, input: BeginInput): Promise<typeof schema.dayClos
     // Each waived check is recorded on its own, with who waived it and why.
     for (const check of checks.filter((c) => c.severity === 'warning')) {
       await audit(tx, ctx, { propertyId: input.propertyId, action: 'day_close.waive', entityType: 'day_close_check', entityId: check.code, summary: { businessDate: input.businessDate, check: check.code, count: check.count, reason: input.waivers[check.code]?.trim() } });
+    }
+    for (const check of checks.filter((c) => c.waivablePerItem)) {
+      for (const ref of check.refs) {
+        await audit(tx, ctx, { propertyId: input.propertyId, action: 'day_close.waive', entityType: 'day_close_check', entityId: itemWaiverKey(check.code, ref), summary: { businessDate: input.businessDate, check: check.code, item: ref, detail: check.details?.[ref], reason: input.waivers[itemWaiverKey(check.code, ref)]?.trim() } });
+      }
     }
     const mark = await watermark(tx, ctx, input.propertyId);
     const values = { status: 'posting' as const, inputWatermark: mark, checks, waivers: input.waivers, error: null };
