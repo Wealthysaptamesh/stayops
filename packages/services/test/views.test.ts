@@ -83,7 +83,8 @@ describe('today', () => {
     expect(t.departures.map((d) => d.status)).toEqual(['checked_in']);
     expect(t.rooms.occupied).toBe(1);
     expect(t.inHouse).toBe(1);
-    expect(t.rooms.available).toBe(3);
+    // A guest still in house takes their room until they check out, even on their departure day.
+    expect(t.rooms.available).toBe(2);
   });
 
   it('keeps the attention list short: many balances become one summary line', async () => {

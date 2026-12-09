@@ -4,6 +4,7 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { invalid, notFound } from './errors';
 import { bookedReservations, describeException, getConnectionHealth, type ConnectionHealth } from './distribution';
+import { roomTypeOccupancyTx } from './inventory/occupancy';
 import { loadProperty } from './property';
 import { rowsOf } from './support';
 
@@ -80,6 +81,8 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
             AND (c.owner_type <> 'hold' OR (h.status = 'active' AND h.expires_at > ${now}))) AS sold`),
     );
 
+    // Rooms left tonight come from the same count as the Calendar and channel availability, overstays included.
+    const tonight = await roomTypeOccupancyTx(tx, ctx, { propertyId, from: d, to: addDays(d, 1), businessDate: d });
     const movementRows = rowsOf<{ id: string; code: string; status: string; source: string; version: number; guest: string; check_in: string; check_out: string; rooms: string[] | null; conditions: string[] | null; folio_id: string | null; balance: number }>(
       await tx.execute(sql`
         SELECT r.id, r.code, r.status, r.source, r.version, g.full_name AS guest, i.check_in, i.check_out,
@@ -179,7 +182,7 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
     return {
       businessDate: d,
       property: { id: property.id, name: property.name, timezone: property.timezone, currency: property.currency },
-      rooms: { total: c.total, outOfOrder: c.ooo, occupied: c.occupied, sold: c.sold, available: c.total - c.ooo - c.sold, readiness: { dirty: c.dirty, cleaning: c.cleaning, clean: c.clean, ready: c.ready } },
+      rooms: { total: c.total, outOfOrder: c.ooo, occupied: c.occupied, sold: c.sold, available: tonight.reduce((n, cell) => n + cell.available, 0), readiness: { dirty: c.dirty, cleaning: c.cleaning, clean: c.clean, ready: c.ready } },
       arrivals,
       departures,
       inHouse: c.occupied,
@@ -284,27 +287,15 @@ export async function getCalendar(ctx: Ctx, input: { propertyId: string; from: s
       });
     }
 
-    const counts = rowsOf<{ room_type_id: string; stay_date: string; ooo: number; committed: number; holds: number }>(
-      await tx.execute(sql`
-        SELECT r.room_type_id, c.stay_date,
-          count(*) FILTER (WHERE c.owner_type = 'maintenance') AS ooo,
-          count(*) FILTER (WHERE c.owner_type IN ('reservation_item', 'group_block')) AS committed,
-          count(*) FILTER (WHERE c.owner_type = 'hold' AND h.status = 'active' AND h.expires_at > ${now}) AS holds
-        FROM room_night_claims c JOIN rooms r ON r.tenant_id = c.tenant_id AND r.id = c.room_id
-        LEFT JOIN inventory_holds h ON c.owner_type = 'hold' AND h.tenant_id = c.tenant_id AND h.id = c.owner_id
-        WHERE c.tenant_id = ${tid}::uuid AND c.property_id = ${pid}::uuid AND c.stay_date >= ${input.from}::date AND c.stay_date < ${input.to}::date
-        GROUP BY r.room_type_id, c.stay_date`),
-    );
+    // The same count as Today and channel availability, so an overstaying guest's room is never shown as free.
+    const cells = await roomTypeOccupancyTx(tx, ctx, { propertyId: pid, from: input.from, to: input.to, businessDate: state?.businessDate ?? input.from });
     const dayMap: CalendarView['days'] = {};
     for (const date of dates) {
       dayMap[date] = {};
       for (const t of types) {
-        const capacity = rooms.filter((r) => r.roomTypeId === t.id).length;
-        const c = counts.find((x) => x.room_type_id === t.id && String(x.stay_date).slice(0, 10) === date);
-        const ooo = c?.ooo ?? 0;
-        const committed = c?.committed ?? 0;
-        const holds = c?.holds ?? 0;
-        (dayMap[date] as Record<string, unknown>)[t.id] = { capacity, outOfOrder: ooo, committed, holds, available: capacity - ooo - committed - holds };
+        const c = cells.find((x) => x.roomTypeId === t.id && x.stayDate === date);
+        const capacity = c?.capacity ?? rooms.filter((r) => r.roomTypeId === t.id).length;
+        (dayMap[date] as Record<string, unknown>)[t.id] = { capacity, outOfOrder: c?.outOfOrder ?? 0, committed: (c?.committed ?? 0) + (c?.overstays ?? 0), holds: c?.holds ?? 0, available: c?.available ?? capacity };
       }
     }
 
