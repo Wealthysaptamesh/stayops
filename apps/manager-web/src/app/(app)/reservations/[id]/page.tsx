@@ -192,7 +192,12 @@ function Detail({ id }: { id: string }) {
                   {f.invoices.map((inv) => (
                     <p key={inv.id} className="flex flex-wrap items-center justify-between gap-2 py-0.5">
                       <span>{inv.kind === 'credit_note' ? 'Credit note' : 'Invoice'} <span className="tabular font-medium">{inv.number}</span> · {money(inv.totalMinor, currency)} · {dateTime(inv.issuedAt, property.timezone)}</span>
-                      {inv.kind === 'invoice' && can('folio.charge_adjust') && <Button size="sm" variant="ghost" onClick={() => setPanel({ credit: inv })}>Issue credit note</Button>}
+                      <span className="flex items-center gap-1">
+                        <a href={`/api${base}/invoices/${inv.id}/pdf`} className="inline-flex h-8 items-center rounded-[var(--radius-control)] px-2 text-sm font-medium text-primary hover:bg-subtle">
+                          Download PDF
+                        </a>
+                        {inv.kind === 'invoice' && can('folio.charge_adjust') && <Button size="sm" variant="ghost" onClick={() => setPanel({ credit: inv })}>Issue credit note</Button>}
+                      </span>
                     </p>
                   ))}
                 </div>
@@ -301,6 +306,7 @@ function CheckOutDrawer({ r, folio, onClose, onCollect }: { r: ReservationDetail
   const [feeOn, setFeeOn] = useState(false);
   const [fee, setFee] = useState('');
   const [feeReason, setFeeReason] = useState('Early departure fee');
+  const [buyerGstin, setBuyerGstin] = useState('');
   const preview = useQuery({
     queryKey: ['checkout-preview', r.id, departure, r.version, folio.version],
     queryFn: () => api<CheckoutPreview>(`${base}/reservations/${r.id}/checkout-preview${departure ? `?departure=${departure}` : ''}`),
@@ -317,6 +323,7 @@ function CheckOutDrawer({ r, folio, onClose, onCollect }: { r: ReservationDetail
           disposition: isReceivable ? 'transfer_to_ar' : 'settled',
           departure: departure ?? p?.departure,
           earlyDepartureCharge: early && feeOn && feeMinor ? { netMinor: feeMinor, reason: feeReason } : undefined,
+          buyerGstin: buyerGstin.trim() || undefined,
         },
       }),
     onSuccess: () => { void refresh(); onClose(); },
@@ -361,6 +368,9 @@ function CheckOutDrawer({ r, folio, onClose, onCollect }: { r: ReservationDetail
             {isReceivable && <Notice tone="info">This balance stays open as a receivable from {r.companyName ?? PAYER_LABEL[r.payerType]}.</Notice>}
           </>
         )}
+        <Field label="Guest GSTIN (optional)" hint="For a business guest who claims input tax credit. Printed on the invoice, which cannot be changed later.">
+          {(p) => <Input {...p} value={buyerGstin} maxLength={15} autoCapitalize="characters" spellCheck={false} onChange={(e) => setBuyerGstin(e.target.value.toUpperCase())} />}
+        </Field>
       </form>
     </Drawer>
   );

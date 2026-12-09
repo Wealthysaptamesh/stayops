@@ -94,6 +94,7 @@ export const checkOutSchema = z.object({
   disposition: z.enum(['settled', 'transfer_to_ar']),
   departure: localDate.optional(),
   earlyDepartureCharge: z.object({ netMinor: positiveMinor, reason: nonEmpty.max(300) }).optional(),
+  buyerGstin: z.string().trim().max(15).nullable().optional(),
 });
 
 export const collectPaymentSchema = z.object({

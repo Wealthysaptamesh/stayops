@@ -1,5 +1,6 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import * as c from '@stayops/contracts';
+import type { Response } from 'express';
 import { can, formatMoney, type Role } from '@stayops/domain';
 import * as s from '@stayops/services';
 import { CONFIG, IdPipe, Perm, type ApiConfig, type AuthedRequest } from './access';
@@ -209,6 +210,17 @@ export class PropertyController {
     await s.assertInProperty(req.ctx, 'item', id, propertyId);
     await s.correctNightlyRate(req.ctx, { itemId: id, ...c.nightlyRateSchema.parse(body) });
     return { ok: true };
+  }
+
+  @Get('invoices/:id/pdf')
+  @Perm('folio.read')
+  async invoicePdf(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Param('id', IdPipe) id: string, @Res() res: Response) {
+    await s.assertInProperty(req.ctx, 'invoice', id, propertyId);
+    const { filename, pdf } = await s.getInvoicePdf(req.ctx, id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(pdf);
   }
 
   @Post('invoices/:id/credit-notes')

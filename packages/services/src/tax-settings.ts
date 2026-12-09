@@ -33,6 +33,9 @@ export interface TaxSettings {
 /** 15 characters: state code, PAN, entity number, Z, check character. */
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
+/** Whether a value has the shape of a GSTIN. It does not prove the registration exists. */
+export const isGstin = (value: string) => GSTIN.test(value);
+
 export function validateSlabs(slabs: RoomTaxSlab[]): string | null {
   if (!slabs.length) return 'Add at least one tax rate.';
   if (slabs[0]!.fromMinor !== 0) return 'The first rate must start from ₹0.';

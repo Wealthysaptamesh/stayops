@@ -8,7 +8,8 @@ import { conflict, DomainError, invalid, notFound } from './errors';
 import { ACCOUNTS, postJournal, taxAccountCode } from './ledger';
 import { loadTaxRules } from './quotes';
 import { audit, emit, idempotent, rowsOf } from './support';
-import { requireTaxConfigured } from './tax-settings';
+import { invoicePdf } from './invoice-pdf';
+import { isGstin, requireTaxConfigured } from './tax-settings';
 
 type Folio = typeof schema.folios.$inferSelect;
 
@@ -471,7 +472,12 @@ export async function getFolio(ctx: Ctx, folioId: string): Promise<FolioView> {
   return withTenant(ctx.db, ctx.tenantId, (tx) => getFolioTx(tx, ctx, folioId));
 }
 
-export async function issueInvoiceTx(tx: Tx, ctx: Ctx, folio: Folio, businessDate: string): Promise<{ id: string; number: string }> {
+/** GST services accounting code for accommodation, food and beverage services, printed on every invoice line. */
+export const HOTEL_SAC = '9963';
+
+export async function issueInvoiceTx(tx: Tx, ctx: Ctx, folio: Folio, businessDate: string, opts: { buyerGstin?: string | null } = {}): Promise<{ id: string; number: string }> {
+  const buyerGstin = opts.buyerGstin?.trim().toUpperCase() || null;
+  if (buyerGstin && !isGstin(buyerGstin)) throw invalid('gstin_invalid', "The guest's GSTIN must be 15 characters, exactly as on their registration certificate.");
   const [seq] = rowsOf<{ next_number: number }>(
     await tx.execute(sql`INSERT INTO invoice_sequences (tenant_id, property_id, series, next_number)
       VALUES (${ctx.tenantId}::uuid, ${folio.propertyId}::uuid, 'INV', 2)
@@ -485,15 +491,19 @@ export async function issueInvoiceTx(tx: Tx, ctx: Ctx, folio: Folio, businessDat
   const [guest] = await tx.select().from(schema.guests).where(eq(schema.guests.id, reservation?.guestId as string));
   const taxSplit = new Map<string, number>();
   const charges = await tx.select().from(schema.folioCharges).where(eq(schema.folioCharges.folioId, folio.id));
+  const lineTax = new Map<string, TaxResult['components']>();
   for (const c of charges) {
-    for (const part of (c.taxSnapshot as TaxResult).components) taxSplit.set(part.code, (taxSplit.get(part.code) ?? 0) + part.amountMinor);
+    const parts = (c.taxSnapshot as TaxResult).components;
+    lineTax.set(c.id, parts);
+    for (const part of parts) taxSplit.set(part.code, (taxSplit.get(part.code) ?? 0) + part.amountMinor);
   }
   const snapshot = {
-    seller: { legalName: property?.legalName, taxRegistration: property?.taxRegistration, address: property?.address },
-    buyer: { name: guest?.fullName, payerType: folio.payerType },
+    seller: { legalName: property?.legalName, taxRegistration: property?.taxRegistration, gstStatus: property?.gstStatus, address: property?.address },
+    buyer: { name: guest?.fullName, payerType: folio.payerType, gstin: buyerGstin },
+    sac: HOTEL_SAC,
     reservationCode: reservation?.code,
     currency: view.currency,
-    lines: view.charges.map((c) => ({ description: c.description, serviceDate: c.serviceDate, netMinor: c.netMinor, taxMinor: c.taxMinor, grossMinor: c.grossMinor })),
+    lines: view.charges.map((c) => ({ description: c.description, serviceDate: c.serviceDate, sac: HOTEL_SAC, netMinor: c.netMinor, taxMinor: c.taxMinor, grossMinor: c.grossMinor, tax: lineTax.get(c.id) ?? [] })),
     netMinor: view.charges.reduce((s, c) => s + c.netMinor, 0),
     taxMinor: view.charges.reduce((s, c) => s + c.taxMinor, 0),
     grossMinor: view.chargesMinor,
@@ -632,5 +642,14 @@ export async function reviewShift(ctx: Ctx, input: { shiftId: string; note: stri
       .returning();
     await audit(tx, ctx, { propertyId: shift.propertyId, action: 'shift.review', entityType: 'cash_shift', entityId: shift.id, summary: { varianceMinor: variance }, reason: input.note });
     return updated as typeof schema.cashShifts.$inferSelect;
+  });
+}
+
+/** An issued invoice or credit note as a PDF, rendered from its stored snapshot. */
+export async function getInvoicePdf(ctx: Ctx, invoiceId: string): Promise<{ filename: string; pdf: Buffer }> {
+  return withTenant(ctx.db, ctx.tenantId, async (tx) => {
+    const [invoice] = await tx.select().from(schema.invoices).where(eq(schema.invoices.id, invoiceId));
+    if (!invoice) throw notFound('Invoice');
+    return { filename: `${invoice.number}.pdf`, pdf: invoicePdf({ number: invoice.number, kind: invoice.kind, issuedAt: invoice.issuedAt, businessDate: invoice.businessDate, snapshot: invoice.snapshot as Record<string, unknown> }) };
   });
 }
