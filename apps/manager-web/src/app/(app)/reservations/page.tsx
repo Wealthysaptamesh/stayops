@@ -36,7 +36,7 @@ function ReservationList() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title="Reservations" description="Every stay, by booking date, newest first." action={can('group.read') ? <Link href="/reservations/groups" className="inline-flex h-10 items-center rounded-[var(--radius-control)] border border-line-strong bg-surface px-4 text-sm font-medium hover:bg-subtle">Group blocks</Link> : undefined} />
+      <PageHeader title="Reservations" description="Every stay, newest booking first." action={can('group.read') ? <Link href="/reservations/groups" className="inline-flex h-10 items-center rounded-[var(--radius-control)] border border-line-strong bg-surface px-4 text-sm font-medium hover:bg-subtle">Group blocks</Link> : undefined} />
       <form
         className="mb-3 flex flex-wrap items-center gap-2"
         onSubmit={(e) => {

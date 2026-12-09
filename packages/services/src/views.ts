@@ -377,6 +377,7 @@ export async function listReservations(ctx: Ctx, input: { propertyId: string; se
           ${pattern ? sql`AND (g.full_name ILIKE ${pattern} OR r.code ILIKE ${pattern} OR g.phone ILIKE ${pattern} OR r.external_ref ILIKE ${pattern})` : sql``}
           ${input.status ? sql`AND r.status = ${input.status}` : sql``}
           ${input.from && input.to ? sql`AND EXISTS (SELECT 1 FROM reservation_items i WHERE i.tenant_id = r.tenant_id AND i.reservation_id = r.id AND i.check_in < ${input.to}::date AND i.check_out > ${input.from}::date)` : sql``}
+        -- Newest booking first. booked_at is StayOps' clock when the reservation was created, for every source.
         ORDER BY r.booked_at DESC, r.id LIMIT ${limit + 1} OFFSET ${offset}`),
     );
     return {
