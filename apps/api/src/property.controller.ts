@@ -298,7 +298,14 @@ export class PropertyController {
   @Post('day-close')
   @Perm('day_close.run')
   runClose(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Body() body: unknown) {
-    return s.runDayClose(req.ctx, { propertyId, ...c.dayCloseSchema.parse(body) });
+    // The role decides who may waive a failed check: the owner only.
+    return s.runDayClose(req.ctx, { propertyId, ...c.dayCloseSchema.parse(body), actorRole: req.grant.role as Role });
+  }
+
+  @Get('day-close-waivers')
+  @Perm('report.read')
+  waivers(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string) {
+    return s.getWaiverSummary(req.ctx, propertyId);
   }
 
   @Get('day-close/:date')

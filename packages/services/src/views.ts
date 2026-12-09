@@ -5,6 +5,7 @@ import type { Ctx } from './context';
 import { invalid, notFound } from './errors';
 import { bookedReservations, describeException, getConnectionHealth, type ConnectionHealth } from './distribution';
 import { roomTypeOccupancyTx } from './inventory/occupancy';
+import { waiverSummaryTx, WAIVER_STREAK_ALERT, type WaiverSummary } from './day-close';
 import { FOLIO_BALANCE, movementsForDate, type Movement } from './movements';
 import { loadProperty } from './property';
 import { rowsOf } from './support';
@@ -47,6 +48,8 @@ export interface TodayView {
   attention: AttentionItem[];
   connections: ConnectionHealth[];
   lastClosedDate: string | null;
+  /** Checks waived at day close: in the last 30 days, and closed days in a row with a waiver. */
+  waivedChecks: WaiverSummary;
 }
 
 const SEVERITY_ORDER: Record<AttentionSeverity, number> = { critical: 0, urgent: 1, warning: 2, info: 3 };
@@ -162,10 +165,17 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
     if (others > 0) {
       attention.push({ kind: 'balances_summary', severity: 'info', title: `${others} more balance${others === 1 ? '' : 's'} to collect`, detail: 'Guests, companies and channels', href: '/finance/balances' });
     }
+    const waivedChecks = await waiverSummaryTx(tx, ctx, propertyId);
+    if (waivedChecks.consecutiveDays >= WAIVER_STREAK_ALERT) {
+      attention.push({ kind: 'waiver_streak', severity: 'critical', title: `Day close checks waived ${waivedChecks.consecutiveDays} days in a row`, detail: 'Waived checks are problems carried forward. Review them at Day close.', href: '/finance/day-close' });
+    } else if (waivedChecks.last30Days > 0) {
+      attention.push({ kind: 'waived_checks', severity: 'info', title: `${waivedChecks.last30Days} day close ${waivedChecks.last30Days === 1 ? 'check' : 'checks'} waived in the last 30 days`, detail: 'Each was closed past with a recorded reason.', href: '/finance/day-close' });
+    }
     attention.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
 
     const c = counts as NonNullable<typeof counts>;
     return {
+      waivedChecks,
       businessDate: d,
       property: { id: property.id, name: property.name, timezone: property.timezone, currency: property.currency },
       rooms: { total: c.total, outOfOrder: c.ooo, occupied: c.occupied, sold: c.sold, available: tonight.reduce((n, cell) => n + cell.available, 0), readiness: { dirty: c.dirty, cleaning: c.cleaning, clean: c.clean, ready: c.ready } },

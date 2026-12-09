@@ -1,7 +1,7 @@
 'use client';
 
 import { addDays } from '@stayops/domain';
-import type { SalesReport } from '@stayops/services';
+import type { SalesReport, WaiverSummary } from '@stayops/services';
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, Notice, PageHeader, Stat, Table, Td, Th, clsx } from '@stayops/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
@@ -63,6 +63,8 @@ export default function ReportsPage() {
     enabled: can('website.read') && to > from,
   });
 
+  const waived = useQuery({ queryKey: ['waivers', propertyId], queryFn: () => api<WaiverSummary>(`${base}/day-close-waivers`) });
+
   const r = query.data;
   const rupeesAxis = (v: number) => `₹${v >= 100_00_000 ? `${(v / 100_00_000).toFixed(1)}L` : v >= 100_000 ? `${(v / 100_000).toFixed(0)}k` : String(Math.round(v / 100))}`;
 
@@ -96,6 +98,17 @@ export default function ReportsPage() {
             <Stat label="RevPAR" value={money(r.revparMinor, c)} sub="Room revenue per available night" />
             <Stat label="Operational profit" value={money(r.operationalProfitMinor, c)} sub="Not statutory profit" />
           </div>
+          {waived.data && (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat
+                label="Waived checks"
+                value={waived.data.last30Days}
+                sub={waived.data.consecutiveDays > 1 ? `Last 30 days · ${waived.data.consecutiveDays} closes in a row` : 'Day close checks closed past, last 30 days'}
+                href="/finance/day-close"
+                {...(waived.data.consecutiveDays >= 3 ? { tone: 'danger' as const } : waived.data.last30Days > 0 ? { tone: 'warning' as const } : {})}
+              />
+            </div>
+          )}
 
           <Card>
             <CardHeader title="Three different figures" description="Booked, earned and collected money are not the same thing, so they are never added together." />

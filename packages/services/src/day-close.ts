@@ -1,8 +1,8 @@
 import { schema, withTenant, type Tx } from '@stayops/db';
-import { addDays, businessDateFor, roundHalfUpDiv } from '@stayops/domain';
+import { addDays, businessDateFor, can, roundHalfUpDiv, type Role } from '@stayops/domain';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
-import { conflict, invalid, notFound } from './errors';
+import { conflict, forbidden, invalid, notFound } from './errors';
 import { movementsForDate } from './movements';
 import { loadProperty } from './property';
 import { ensureEarnedChargesPosted } from './stay';
@@ -167,13 +167,27 @@ interface BeginInput {
   propertyId: string;
   businessDate: string;
   waivers: Record<string, string>;
+  /**
+   * The role of the person closing. When given, as the API always does, only a role allowed to waive may close past a
+   * warning, and each reason must say something. Internal callers that omit it are trusted.
+   */
+  actorRole?: Role;
 }
 
-function assertChecksPass(checks: CloseCheck[], waivers: Record<string, string>): void {
+/** A reason has to say why, not just be there. */
+export const MIN_WAIVER_REASON = 10;
+
+function assertChecksPass(checks: CloseCheck[], waivers: Record<string, string>, actorRole?: Role): void {
   const blocking = checks.filter((c) => c.severity === 'blocking');
   if (blocking.length) throw conflict('close_blocked', 'Close is blocked until these are fixed', { checks: blocking });
-  const missing = checks.filter((c) => c.severity === 'warning' && !waivers[c.code]?.trim());
+  const warnings = checks.filter((c) => c.severity === 'warning');
+  if (warnings.length && actorRole !== undefined && !can(actorRole, 'day_close.waive')) {
+    throw forbidden('Only the owner can close the day past a failed check. Fix the checks, or ask the owner to close.');
+  }
+  const missing = warnings.filter((c) => !waivers[c.code]?.trim());
   if (missing.length) throw invalid('waiver_required', 'Each warning needs a recorded reason before closing', { checks: missing });
+  const short = actorRole === undefined ? [] : warnings.filter((c) => (waivers[c.code]?.trim().length ?? 0) < MIN_WAIVER_REASON);
+  if (short.length) throw invalid('waiver_reason_short', `Each reason needs at least ${MIN_WAIVER_REASON} characters`, { checks: short });
 }
 
 /** Creates or resumes the single run for this property and date, revalidating checks every time. */
@@ -191,7 +205,11 @@ async function begin(ctx: Ctx, input: BeginInput): Promise<typeof schema.dayClos
     if (input.businessDate !== state.businessDate) throw conflict('wrong_business_date', `The open business date is ${state.businessDate}`);
 
     const checks = await collectChecks(tx, ctx, input.propertyId, input.businessDate);
-    assertChecksPass(checks, input.waivers);
+    assertChecksPass(checks, input.waivers, input.actorRole);
+    // Each waived check is recorded on its own, with who waived it and why.
+    for (const check of checks.filter((c) => c.severity === 'warning')) {
+      await audit(tx, ctx, { propertyId: input.propertyId, action: 'day_close.waive', entityType: 'day_close_check', entityId: check.code, summary: { businessDate: input.businessDate, check: check.code, count: check.count, reason: input.waivers[check.code]?.trim() } });
+    }
     const mark = await watermark(tx, ctx, input.propertyId);
     const values = { status: 'posting' as const, inputWatermark: mark, checks, waivers: input.waivers, error: null };
     await tx
@@ -425,4 +443,36 @@ export async function listCloseRuns(ctx: Ctx, propertyId: string) {
   return withTenant(ctx.db, ctx.tenantId, (tx) =>
     tx.select().from(schema.dayCloseRuns).where(eq(schema.dayCloseRuns.propertyId, propertyId)).orderBy(sql`${schema.dayCloseRuns.businessDate} DESC`).limit(60),
   );
+}
+
+export interface WaiverSummary {
+  /** Checks waived in closes of the last 30 business days. */
+  last30Days: number;
+  /** Closed days in a row, ending with the latest, that waived at least one check. */
+  consecutiveDays: number;
+}
+
+/** How often checks are waived. Three days in a row is a pattern the owner should see. */
+export const WAIVER_STREAK_ALERT = 3;
+
+export async function waiverSummaryTx(tx: Tx, ctx: Ctx, propertyId: string): Promise<WaiverSummary> {
+  const runs = await tx
+    .select({ businessDate: schema.dayCloseRuns.businessDate, waivers: schema.dayCloseRuns.waivers })
+    .from(schema.dayCloseRuns)
+    .where(and(eq(schema.dayCloseRuns.propertyId, propertyId), eq(schema.dayCloseRuns.status, 'closed')))
+    .orderBy(sql`${schema.dayCloseRuns.businessDate} DESC`)
+    .limit(60);
+  const waived = (w: unknown) => Object.values((w ?? {}) as Record<string, string>).filter((reason) => reason?.trim()).length;
+  const latest = runs[0]?.businessDate;
+  const last30Days = latest ? runs.filter((r) => r.businessDate > addDays(latest, -30)).reduce((n, r) => n + waived(r.waivers), 0) : 0;
+  let consecutiveDays = 0;
+  for (const run of runs) {
+    if (!waived(run.waivers)) break;
+    consecutiveDays++;
+  }
+  return { last30Days, consecutiveDays };
+}
+
+export async function getWaiverSummary(ctx: Ctx, propertyId: string): Promise<WaiverSummary> {
+  return withTenant(ctx.db, ctx.tenantId, (tx) => waiverSummaryTx(tx, ctx, propertyId));
 }

@@ -204,6 +204,16 @@ describe('role boundaries', () => {
     await r.agent.post(`/v1/properties/${h.propertyId}/day-close`).send({ businessDate: '2026-11-02' }).expect(403);
   });
 
+  it('only the owner closes a day past a failed check', async () => {
+    const h = await makeHotel();
+    const owner = await addUser(h, 'owner');
+    await owner.agent.post(`/v1/properties/${h.propertyId}/reservations`).send(reservationBody(h)).expect(201);
+    const manager = await addUser(h, 'manager');
+    const waivers = { unresolved_arrivals: 'Guest arriving after midnight' };
+    await manager.agent.post(`/v1/properties/${h.propertyId}/day-close`).send({ businessDate: '2026-11-02', waivers }).expect(403);
+    await owner.agent.post(`/v1/properties/${h.propertyId}/day-close`).send({ businessDate: '2026-11-02', waivers: { unresolved_arrivals: 'late' } }).expect(422);
+  });
+
   it('only the owner and accountant change GST; a manager can read it', async () => {
     const h = await makeHotel();
     const body = { gstStatus: 'registered', gstin: '27AAPFU0939F1ZV', roomSlabs: [{ fromMinor: 0, belowMinor: 750_000, rateBp: 500 }, { fromMinor: 750_000, belowMinor: null, rateBp: 1800 }] };

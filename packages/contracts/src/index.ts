@@ -174,7 +174,7 @@ export const ruleSetSchema = z.object({
   leadTimeSteps: z.array(z.object({ minDaysOut: z.number().int(), factorBp: z.number().int() })).default([]),
 });
 
-export const dayCloseSchema = z.object({ businessDate: localDate, waivers: z.record(z.string(), z.string()).default({}) });
+export const dayCloseSchema = z.object({ businessDate: localDate, waivers: z.record(z.string(), z.string().trim().max(500)).default({}) });
 export const exceptionResolveSchema = z.object({ action: z.enum(['allocate', 'keep_protected', 'cancel_reservation', 'retry_event', 'note']), note: nonEmpty.max(500) });
 
 export const channelEventSchema = z.object({

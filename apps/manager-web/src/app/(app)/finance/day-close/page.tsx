@@ -9,6 +9,9 @@ import { api, ApiError, errorMessage } from '@/lib/api';
 import { dateLabel, money, percent } from '@/lib/format';
 import { useSession } from '@/lib/session';
 
+/** Same minimum the API enforces. */
+const MIN_REASON = 10;
+
 interface Overview {
   businessDate: string;
   checks: CloseCheck[];
@@ -39,8 +42,10 @@ export default function DayClosePage() {
   const d = query.data;
   const blocking = d.checks.filter((c) => c.severity === 'blocking');
   const warnings = d.checks.filter((c) => c.severity === 'warning');
-  const missing = warnings.filter((c) => !waivers[c.code]?.trim());
-  const canRun = can('day_close.run') && blocking.length === 0 && missing.length === 0;
+  // Closing past a failed check is the owner's decision, and each reason has to say why.
+  const canWaive = can('day_close.waive');
+  const missing = warnings.filter((c) => (waivers[c.code]?.trim().length ?? 0) < MIN_REASON);
+  const canRun = can('day_close.run') && blocking.length === 0 && (warnings.length === 0 || (canWaive && missing.length === 0));
   const c = property.currency;
 
   return (
@@ -69,9 +74,9 @@ export default function DayClosePage() {
                     <span className="text-sm font-medium">{check.message}</span>
                     {check.count > 1 && <span className="tabular text-xs text-muted">({check.count})</span>}
                   </div>
-                  {check.severity === 'warning' && can('day_close.run') && (
-                    <Field label="Reason to close anyway">
-                      {(p) => <Input {...p} value={waivers[check.code] ?? ''} onChange={(e) => setWaivers((w) => ({ ...w, [check.code]: e.target.value }))} placeholder="Recorded with the close" />}
+                  {check.severity === 'warning' && canWaive && (
+                    <Field label="Reason to close anyway" hint={`At least ${MIN_REASON} characters. Recorded with your name.`}>
+                      {(p) => <Input {...p} value={waivers[check.code] ?? ''} onChange={(e) => setWaivers((w) => ({ ...w, [check.code]: e.target.value }))} placeholder="Why this can wait" />}
                     </Field>
                   )}
                 </li>
@@ -82,7 +87,8 @@ export default function DayClosePage() {
         {can('day_close.run') && (
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line px-4 py-3">
             {blocking.length > 0 && <span className="text-sm font-medium text-danger">Fix the items marked must fix first.</span>}
-            {blocking.length === 0 && missing.length > 0 && <span className="text-sm text-muted">{missing.length} reason{missing.length === 1 ? '' : 's'} still needed.</span>}
+            {blocking.length === 0 && warnings.length > 0 && !canWaive && <span className="text-sm text-muted">Fix these checks, or ask the owner to close the day past them.</span>}
+            {blocking.length === 0 && canWaive && missing.length > 0 && <span className="text-sm text-muted">{missing.length} reason{missing.length === 1 ? '' : 's'} still needed.</span>}
             <Button variant="primary" loading={run.isPending} disabled={!canRun} onClick={() => run.mutate(d.businessDate)}>
               Close {dateLabel(d.businessDate)}
             </Button>
