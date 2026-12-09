@@ -75,6 +75,7 @@ function Movement({ title, rows, kind, currency, onError }: { title: string; row
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {r.daysOverdue > 0 && <Badge tone="danger">{r.daysOverdue === 1 ? '1 day overdue' : `${r.daysOverdue} days overdue`}</Badge>}
                 {kind === 'arrival' && r.status === 'confirmed' && !r.roomReady && r.rooms.length > 0 && <Badge tone="warning">Room not ready</Badge>}
                 <Badge tone={STATUS_TONE[r.status as keyof typeof STATUS_TONE] ?? 'neutral'}>{STATUS_LABEL[r.status] ?? r.status}</Badge>
                 {kind === 'arrival' && r.status === 'confirmed' && can('reservation.check_in') && (

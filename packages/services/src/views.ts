@@ -5,6 +5,7 @@ import type { Ctx } from './context';
 import { invalid, notFound } from './errors';
 import { bookedReservations, describeException, getConnectionHealth, type ConnectionHealth } from './distribution';
 import { roomTypeOccupancyTx } from './inventory/occupancy';
+import { FOLIO_BALANCE, movementsForDate, type Movement } from './movements';
 import { loadProperty } from './property';
 import { rowsOf } from './support';
 
@@ -31,6 +32,8 @@ export interface MovementRow {
   roomReady: boolean;
   balanceMinor: number;
   folioId: string | null;
+  /** Days past the arrival or departure date; 0 when due on the business date. */
+  daysOverdue: number;
 }
 
 export interface TodayView {
@@ -49,12 +52,7 @@ export interface TodayView {
 const SEVERITY_ORDER: Record<AttentionSeverity, number> = { critical: 0, urgent: 1, warning: 2, info: 3 };
 
 /** A folio's balance is computed from posted records every time. It is never stored. */
-const BALANCE = sql.raw(`(
-  COALESCE((SELECT SUM(c.gross_minor) FROM folio_charges c WHERE c.tenant_id = f.tenant_id AND c.folio_id = f.id), 0)
-  - COALESCE((SELECT SUM(p.amount_minor) FROM payments p WHERE p.tenant_id = f.tenant_id AND p.folio_id = f.id), 0)
-  + COALESCE((SELECT SUM(x.amount_minor) FROM refunds x JOIN payments p2 ON p2.tenant_id = x.tenant_id AND p2.id = x.payment_id
-              WHERE x.tenant_id = f.tenant_id AND p2.folio_id = f.id AND x.status = 'completed'), 0)
-)`);
+const BALANCE = FOLIO_BALANCE;
 
 export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView> {
   const connections = await getConnectionHealth(ctx, propertyId);
@@ -83,35 +81,23 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
 
     // Rooms left tonight come from the same count as the Calendar and channel availability, overstays included.
     const tonight = await roomTypeOccupancyTx(tx, ctx, { propertyId, from: d, to: addDays(d, 1), businessDate: d });
-    const movementRows = rowsOf<{ id: string; code: string; status: string; source: string; version: number; guest: string; check_in: string; check_out: string; rooms: string[] | null; conditions: string[] | null; folio_id: string | null; balance: number }>(
-      await tx.execute(sql`
-        SELECT r.id, r.code, r.status, r.source, r.version, g.full_name AS guest, i.check_in, i.check_out,
-          (SELECT array_agg(DISTINCT rm.number) FROM assignment_segments s JOIN rooms rm ON rm.tenant_id = s.tenant_id AND rm.id = s.room_id WHERE s.tenant_id = r.tenant_id AND s.item_id = i.id AND s.ended_at IS NULL) AS rooms,
-          (SELECT array_agg(rm.condition) FROM assignment_segments s JOIN rooms rm ON rm.tenant_id = s.tenant_id AND rm.id = s.room_id WHERE s.tenant_id = r.tenant_id AND s.item_id = i.id AND s.ended_at IS NULL) AS conditions,
-          f.id AS folio_id, COALESCE(${BALANCE}, 0) AS balance
-        FROM reservations r
-        JOIN guests g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
-        JOIN reservation_items i ON i.tenant_id = r.tenant_id AND i.reservation_id = r.id
-        LEFT JOIN folios f ON f.tenant_id = r.tenant_id AND f.reservation_id = r.id
-        WHERE r.tenant_id = ${tid}::uuid AND r.property_id = ${propertyId}::uuid
-          AND (i.check_in = ${d}::date OR i.check_out = ${d}::date)
-          AND r.status IN ('confirmed', 'checked_in', 'checked_out', 'held')
-        ORDER BY g.full_name`),
-    );
-    const row = (m: (typeof movementRows)[number]): MovementRow => ({
-      reservationId: m.id,
+    // The same arrivals and departures Day close checks, overdue ones from earlier dates included.
+    const movements = await movementsForDate(tx, ctx, propertyId, d);
+    const row = (m: Movement): MovementRow => ({
+      reservationId: m.reservationId,
       code: m.code,
-      guestName: m.guest,
+      guestName: m.guestName,
       status: m.status,
       source: m.source,
       version: m.version,
-      rooms: m.rooms ?? [],
-      roomReady: (m.conditions ?? []).length > 0 && (m.conditions ?? []).every((c) => c === 'ready'),
-      balanceMinor: m.balance,
-      folioId: m.folio_id,
+      rooms: m.rooms,
+      roomReady: m.roomConditions.length > 0 && m.roomConditions.every((c) => c === 'ready'),
+      balanceMinor: m.balanceMinor,
+      folioId: m.folioId,
+      daysOverdue: m.daysOverdue,
     });
-    const arrivals = movementRows.filter((m) => String(m.check_in).slice(0, 10) === d).map(row);
-    const departures = movementRows.filter((m) => String(m.check_out).slice(0, 10) === d).map(row);
+    const arrivals = movements.arrivals.map(row);
+    const departures = movements.departures.map(row);
 
     const balances = rowsOf<{ id: string; code: string; guest: string; balance: number; status: string; payer_type: string }>(
       await tx.execute(sql`

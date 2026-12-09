@@ -3,6 +3,7 @@ import { addDays, businessDateFor, roundHalfUpDiv } from '@stayops/domain';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { conflict, invalid, notFound } from './errors';
+import { movementsForDate } from './movements';
 import { loadProperty } from './property';
 import { ensureEarnedChargesPosted } from './stay';
 import { audit, emit, rowsOf } from './support';
@@ -94,19 +95,19 @@ async function collectChecks(tx: Tx, ctx: Ctx, propertyId: string, date: string)
       LEFT JOIN folio_charges c ON c.tenant_id = s.tenant_id AND c.item_id = s.item_id AND c.service_date = s.service_date AND c.component_id = s.component_id
       WHERE s.tenant_id = ${tid}::uuid AND s.property_id = ${propertyId}::uuid AND s.status = 'posted' AND s.service_date <= ${date}::date AND c.id IS NULL`),
   );
+  // The same arrivals and departures Today shows, so the two screens never disagree.
+  const movements = await movementsForDate(tx, ctx, propertyId, date);
   add(
     'unresolved_arrivals',
     'warning',
     'Arrivals not checked in. Check them in, mark no-show, or record why they stay open.',
-    await ids(sql`SELECT DISTINCT r.code AS ref FROM reservation_items i JOIN reservations r ON r.tenant_id = i.tenant_id AND r.id = i.reservation_id
-      WHERE i.tenant_id = ${tid}::uuid AND i.property_id = ${propertyId}::uuid AND i.status = 'confirmed' AND i.check_in <= ${date}::date`),
+    [...new Set(movements.arrivals.filter((m) => m.itemStatus === 'confirmed').map((m) => m.code))],
   );
   add(
     'unresolved_departures',
     'warning',
     'Departures past their date and not checked out',
-    await ids(sql`SELECT DISTINCT r.code AS ref FROM reservation_items i JOIN reservations r ON r.tenant_id = i.tenant_id AND r.id = i.reservation_id
-      WHERE i.tenant_id = ${tid}::uuid AND i.property_id = ${propertyId}::uuid AND i.status = 'checked_in' AND i.check_out <= ${date}::date`),
+    [...new Set(movements.departures.filter((m) => m.itemStatus === 'checked_in').map((m) => m.code))],
   );
   add(
     'open_cash_shifts',
