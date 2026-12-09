@@ -160,8 +160,10 @@ describe('the payment simulator', () => {
     const quote = (await request(server).post('/v1/public/quotes').set('X-Site-Host', host).send({ productId: h.roomTypes.STD!.productId, ratePlanId: h.planId, checkIn: '2026-12-10', checkOut: '2026-12-11', adults: 2 }).expect(201)).body as { id: string };
     const booking = await request(server).post('/v1/public/bookings').set('X-Site-Host', host).send({ quoteId: quote.id, guest: { fullName: 'Web Guest', phone: '9800000000', email: 'guest@example.test' } }).expect(503);
     expect((booking.body as { error: { code: string } }).error.code).toBe('payments_unavailable');
-    const siteBody = (await site(server).expect(200)).body as { paymentsSimulated: boolean };
+    const siteBody = (await site(server).expect(200)).body as { paymentsSimulated: boolean; onlinePayment: string };
     expect(siteBody.paymentsSimulated).toBe(false);
+    // No gateway: the booking site offers pay at the hotel, never online payment.
+    expect(siteBody.onlinePayment).toBe('unavailable');
   });
 
   it('refuses to listen off this machine, whatever NODE_ENV says', () => {

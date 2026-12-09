@@ -46,7 +46,9 @@ export class PublicController {
       const [property] = await tx.select({ name: schema.properties.name, checkInTime: schema.properties.checkInTime, checkOutTime: schema.properties.checkOutTime, currency: schema.properties.currency, timezone: schema.properties.timezone, address: schema.properties.address }).from(schema.properties).where(eq(schema.properties.id, propertyId));
       const rooms = await tx.select({ name: schema.roomTypes.name, description: schema.roomTypes.description, maxOccupancy: schema.roomTypes.maxOccupancy }).from(schema.roomTypes).where(eq(schema.roomTypes.propertyId, propertyId)).orderBy(asc(schema.roomTypes.sortOrder));
       const [state] = await tx.select({ businessDate: schema.propertyCloseState.businessDate }).from(schema.propertyCloseState).where(eq(schema.propertyCloseState.propertyId, propertyId));
-      return { hotel: property, content, rooms, businessDate: state?.businessDate, paymentsSimulated: this.gateway?.simulated ?? false };
+      // live: a real gateway; simulated: the development simulator; unavailable: no gateway, so guests pay at the hotel.
+      const onlinePayment = !this.gateway ? 'unavailable' : this.gateway.simulated ? 'simulated' : 'live';
+      return { hotel: property, content, rooms, businessDate: state?.businessDate, paymentsSimulated: this.gateway?.simulated ?? false, onlinePayment };
     });
   }
 
