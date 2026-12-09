@@ -191,6 +191,18 @@ describe('reading a booking Aiosell sends', () => {
     expect(r.problem).toBeUndefined();
   });
 
+  it('drops a name part Aiosell sends as the word null, so no guest is called "Rao null"', () => {
+    const r = aiosellRevision(JSON.stringify(booking({ guest: { firstName: 'Asha', lastName: 'null' }, rooms: [{ roomCode: 'CLAC', rateplanCode: 'CLAC-BAR', guestName: 'Asha Rao null', occupancy: { adults: 2 }, prices: [{ date: '2026-11-20', sellRate: 2000 }] }] })));
+    expect(r.guest.name).toBe('Asha');
+    expect(r.rooms[0]?.guestName).toBe('Asha Rao');
+  });
+
+  it('falls back to Guest when every name part is missing or the word null', () => {
+    const r = aiosellRevision(JSON.stringify(booking({ guest: { firstName: null, lastName: 'undefined' }, rooms: [{ roomCode: 'CLAC', rateplanCode: 'CLAC-BAR', guestName: 'null', occupancy: { adults: 2 }, prices: [{ date: '2026-11-20', sellRate: 2000 }] }] })));
+    expect(r.guest.name).toBe('Guest');
+    expect(r.rooms[0]?.guestName).toBe('Guest');
+  });
+
   it('gives the same delivery the same revision, and a changed one a new revision', () => {
     const raw = JSON.stringify(booking());
     expect(aiosellRevision(raw).revisionId).toBe(aiosellRevision(raw).revisionId);
