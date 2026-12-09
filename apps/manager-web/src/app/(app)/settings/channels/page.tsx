@@ -5,6 +5,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, Notic
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, errorMessage } from '@/lib/api';
+import { channelNotices } from '@/lib/channel-notices';
 import { dateTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
 
@@ -38,13 +39,22 @@ export default function ChannelsPage() {
     onError: (e) => setError(errorMessage(e)),
   });
   void propertyId;
+  // Decided from the connections themselves: a live real connection, such as Aiosell, gets no warning.
+  const notices = query.data ? channelNotices(query.data.connections) : null;
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
       <PageHeader title="Channels" description="Where availability and prices are published. Problems stay visible until they are fixed." />
-      <Notice tone="warning" title="No live channel is connected">
-        The connection below is a simulator for testing partial failures and retries. It reaches no real OTA, and passing against it is not certification with any provider.
-      </Notice>
+      {notices && notices.noLiveChannel && (
+        <Notice tone="warning" title="No live channel is connected">
+          Nothing below publishes to a real OTA right now.
+        </Notice>
+      )}
+      {notices && notices.simulators.length > 0 && (
+        <Notice tone="info" title={`${notices.simulators.join(', ')}: simulator`}>
+          A simulator is for testing partial failures and retries. It reaches no real OTA, and passing against it is not certification with any provider.
+        </Notice>
+      )}
       {error && <Notice tone="error">{error}</Notice>}
       {query.isPending && <Card><Loading rows={5} /></Card>}
       {query.isError && <ErrorState message={errorMessage(query.error)} onRetry={() => query.refetch()} />}
