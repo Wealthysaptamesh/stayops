@@ -37,6 +37,8 @@ export interface PropertyGrant {
   timezone: string;
   currency: string;
   businessDate: string;
+  /** When the hotel's day turns over, local time, e.g. 04:00. */
+  cutoverTime: string;
 }
 
 /** Local grants are authoritative on every request. A valid login or tenant identifier alone grants nothing. */
@@ -44,16 +46,16 @@ export async function loadGrants(db: Database, tenantId: string, membershipId: s
   return withTenant(db, tenantId, async (tx) => {
     const [membership] = await tx.select().from(schema.memberships).where(and(eq(schema.memberships.id, membershipId), eq(schema.memberships.status, 'active')));
     if (!membership) return [];
-    const rows = rowsOf<{ property_id: string; name: string; role: Role; timezone: string; currency: string; business_date: string }>(
+    const rows = rowsOf<{ property_id: string; name: string; role: Role; timezone: string; currency: string; business_date: string; cutover_time: string }>(
       await tx.execute(sql`
-        SELECT g.property_id, p.name, g.role, p.timezone, p.currency, s.business_date
+        SELECT g.property_id, p.name, g.role, p.timezone, p.currency, s.business_date, p.cutover_time
         FROM property_grants g
         JOIN properties p ON p.tenant_id = g.tenant_id AND p.id = g.property_id
         JOIN property_close_state s ON s.tenant_id = g.tenant_id AND s.property_id = g.property_id
         WHERE g.tenant_id = ${tenantId}::uuid AND g.membership_id = ${membershipId}::uuid
         ORDER BY p.name`),
     );
-    return rows.map((r) => ({ propertyId: r.property_id, propertyName: r.name, role: r.role, timezone: r.timezone, currency: r.currency, businessDate: String(r.business_date).slice(0, 10) }));
+    return rows.map((r) => ({ propertyId: r.property_id, propertyName: r.name, role: r.role, timezone: r.timezone, currency: r.currency, businessDate: String(r.business_date).slice(0, 10), cutoverTime: String(r.cutover_time).slice(0, 5) }));
   });
 }
 

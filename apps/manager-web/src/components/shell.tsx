@@ -12,6 +12,7 @@ import { api } from '@/lib/api';
 import { dateLabel } from '@/lib/format';
 import { homeFor, useSession } from '@/lib/session';
 import { SIGNED_OUT_PATH, startSigningOut } from '@/lib/sign-in-path';
+import { staleDateNotice } from '@/lib/stale-date';
 import { createContext, useContext } from 'react';
 
 interface NavItem {
@@ -253,6 +254,17 @@ export function AppShell({ children }: { children: ReactNode }) {
               )}
             </div>
           </header>
+          {/* A missed day close shows on every page until it is fixed. */}
+          {staleDateNotice(property.daysBehind) && (
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm text-warning">
+              <span className="font-medium">{staleDateNotice(property.daysBehind)}</span>
+              {can('day_close.read') && (
+                <Link href="/finance/day-close" className="font-semibold underline">
+                  Go to Day close
+                </Link>
+              )}
+            </div>
+          )}
           <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-4 pb-20 lg:p-6 lg:pb-6">
             {children}
           </main>

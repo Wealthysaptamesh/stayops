@@ -13,6 +13,8 @@ export interface SessionProperty {
   timezone: string;
   currency: string;
   businessDate: string;
+  /** Days the open business date trails the hotel's own date. Above zero, a day close was missed. */
+  daysBehind: number;
   permissions: Permission[];
 }
 
