@@ -1,7 +1,7 @@
 import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { devSignInSchema } from '@stayops/contracts';
 import { safeErrorMessage } from '@stayops/db';
-import { can, PERMISSIONS, type Role } from '@stayops/domain';
+import { businessDateFor, can, diffDays, PERMISSIONS, type Role } from '@stayops/domain';
 import { createAuthSession, findAuthSession, findIdentity, listMemberships, listUserSessions, loadDisplayName, loadGrants, makeCtx, revokeAuthSession, revokeUserSessions, SESSION_ABSOLUTE_MS } from '@stayops/services';
 import type { CookieOptions, Request, Response } from 'express';
 import { CONFIG, IdPipe, Public, Rate, sessionCookieName, type ApiConfig, type AuthedRequest } from './access';
@@ -83,7 +83,9 @@ export class AuthController {
       tenant: tenant ? { id: tenant.tenantId, name: tenant.tenantName, status: tenant.tenantStatus } : null,
       identityProvider: this.config.identityProvider,
       mfa: req.session.mfa,
-      properties: grants.map((g) => ({ ...g, permissions: PERMISSIONS.filter((p) => can(g.role as Role, p)) })),
+      // daysBehind: how many days the open business date trails the hotel's own date, cutover included. Above zero, the
+      // day close has been missed and every screen says so.
+      properties: grants.map((g) => ({ ...g, daysBehind: Math.max(0, diffDays(g.businessDate, businessDateFor(this.config.clock.now(), g.timezone, g.cutoverTime))), permissions: PERMISSIONS.filter((p) => can(g.role as Role, p)) })),
     };
   }
 }

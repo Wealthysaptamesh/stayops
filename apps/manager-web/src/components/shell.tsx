@@ -3,7 +3,7 @@
 import type { Permission } from '@stayops/domain';
 import { Badge, Button, clsx, SimulatedBadge } from '@stayops/ui';
 import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BarChart3, BedDouble, CalendarDays, Globe, IndianRupee, LayoutDashboard, Link2, LogOut, Menu, Plug, Plus, Search, Sparkles, Tag, Upload, Wrench, X } from 'lucide-react';
+import { BarChart3, BedDouble, CalendarDays, Globe, IndianRupee, LayoutDashboard, Link2, LogOut, Menu, Plug, Plus, Search, Settings, Sparkles, Tag, Upload, Wrench, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
@@ -12,6 +12,7 @@ import { api } from '@/lib/api';
 import { dateLabel } from '@/lib/format';
 import { homeFor, useSession } from '@/lib/session';
 import { SIGNED_OUT_PATH, startSigningOut } from '@/lib/sign-in-path';
+import { staleDateNotice } from '@/lib/stale-date';
 import { createContext, useContext } from 'react';
 
 interface NavItem {
@@ -204,9 +205,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
             <SidebarLinks />
-            {(can('distribution.read') || can('import.manage')) && (
+            {can('property.read') && (
               <div className="mt-4 border-t border-line pt-3">
-                <p className="px-3 pb-1 text-xs font-medium text-muted">Settings</p>
+                <Link href="/settings" aria-current={pathname === '/settings' ? 'page' : undefined} className={clsx('flex items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm hover:bg-subtle', pathname === '/settings' && 'bg-subtle font-medium')}>
+                  <Settings aria-hidden className="size-4" />
+                  Settings
+                </Link>
                 {can('distribution.read') && (
                   <Link href="/settings/channels" aria-current={pathname.startsWith('/settings/channels') ? 'page' : undefined} className={clsx('flex items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm hover:bg-subtle', pathname.startsWith('/settings/channels') && 'bg-subtle font-medium')}>
                     <Plug aria-hidden className="size-4" />
@@ -253,6 +257,17 @@ export function AppShell({ children }: { children: ReactNode }) {
               )}
             </div>
           </header>
+          {/* A missed day close shows on every page until it is fixed. */}
+          {staleDateNotice(property.daysBehind) && (
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm text-warning">
+              <span className="font-medium">{staleDateNotice(property.daysBehind)}</span>
+              {can('day_close.read') && (
+                <Link href="/finance/day-close" className="font-semibold underline">
+                  Go to Day close
+                </Link>
+              )}
+            </div>
+          )}
           <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-4 pb-20 lg:p-6 lg:pb-6">
             {children}
           </main>
@@ -271,6 +286,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
               <SidebarLinks onNavigate={() => setMobileNav(false)} />
+              {can('property.read') && (
+                <Link href="/settings" onClick={() => setMobileNav(false)} className="mt-2 flex items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm hover:bg-subtle">
+                  <Settings aria-hidden className="size-4" />
+                  Settings
+                </Link>
+              )}
               {can('distribution.read') && (
                 <Link href="/settings/channels" onClick={() => setMobileNav(false)} className="mt-2 flex items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm hover:bg-subtle">
                   <Plug aria-hidden className="size-4" />

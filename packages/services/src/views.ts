@@ -1,9 +1,12 @@
 import { schema, withTenant } from '@stayops/db';
-import { addDays, diffDays, type RoomCondition } from '@stayops/domain';
+import { addDays, diffDays, formatMoney, type RoomCondition } from '@stayops/domain';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { invalid, notFound } from './errors';
 import { bookedReservations, describeException, getConnectionHealth, type ConnectionHealth } from './distribution';
+import { roomTypeOccupancyTx } from './inventory/occupancy';
+import { waiverSummaryTx, WAIVER_STREAK_ALERT, type WaiverSummary } from './day-close';
+import { FOLIO_BALANCE, movementsForDate, overdueForDate, type Movement } from './movements';
 import { loadProperty } from './property';
 import { rowsOf } from './support';
 
@@ -30,6 +33,8 @@ export interface MovementRow {
   roomReady: boolean;
   balanceMinor: number;
   folioId: string | null;
+  /** Days past the arrival or departure date; 0 when due on the business date. */
+  daysOverdue: number;
 }
 
 export interface TodayView {
@@ -43,17 +48,14 @@ export interface TodayView {
   attention: AttentionItem[];
   connections: ConnectionHealth[];
   lastClosedDate: string | null;
+  /** Checks waived at day close: in the last 30 days, and closed days in a row with a waiver. */
+  waivedChecks: WaiverSummary;
 }
 
 const SEVERITY_ORDER: Record<AttentionSeverity, number> = { critical: 0, urgent: 1, warning: 2, info: 3 };
 
 /** A folio's balance is computed from posted records every time. It is never stored. */
-const BALANCE = sql.raw(`(
-  COALESCE((SELECT SUM(c.gross_minor) FROM folio_charges c WHERE c.tenant_id = f.tenant_id AND c.folio_id = f.id), 0)
-  - COALESCE((SELECT SUM(p.amount_minor) FROM payments p WHERE p.tenant_id = f.tenant_id AND p.folio_id = f.id), 0)
-  + COALESCE((SELECT SUM(x.amount_minor) FROM refunds x JOIN payments p2 ON p2.tenant_id = x.tenant_id AND p2.id = x.payment_id
-              WHERE x.tenant_id = f.tenant_id AND p2.folio_id = f.id AND x.status = 'completed'), 0)
-)`);
+const BALANCE = FOLIO_BALANCE;
 
 export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView> {
   const connections = await getConnectionHealth(ctx, propertyId);
@@ -80,35 +82,25 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
             AND (c.owner_type <> 'hold' OR (h.status = 'active' AND h.expires_at > ${now}))) AS sold`),
     );
 
-    const movementRows = rowsOf<{ id: string; code: string; status: string; source: string; version: number; guest: string; check_in: string; check_out: string; rooms: string[] | null; conditions: string[] | null; folio_id: string | null; balance: number }>(
-      await tx.execute(sql`
-        SELECT r.id, r.code, r.status, r.source, r.version, g.full_name AS guest, i.check_in, i.check_out,
-          (SELECT array_agg(DISTINCT rm.number) FROM assignment_segments s JOIN rooms rm ON rm.tenant_id = s.tenant_id AND rm.id = s.room_id WHERE s.tenant_id = r.tenant_id AND s.item_id = i.id AND s.ended_at IS NULL) AS rooms,
-          (SELECT array_agg(rm.condition) FROM assignment_segments s JOIN rooms rm ON rm.tenant_id = s.tenant_id AND rm.id = s.room_id WHERE s.tenant_id = r.tenant_id AND s.item_id = i.id AND s.ended_at IS NULL) AS conditions,
-          f.id AS folio_id, COALESCE(${BALANCE}, 0) AS balance
-        FROM reservations r
-        JOIN guests g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
-        JOIN reservation_items i ON i.tenant_id = r.tenant_id AND i.reservation_id = r.id
-        LEFT JOIN folios f ON f.tenant_id = r.tenant_id AND f.reservation_id = r.id
-        WHERE r.tenant_id = ${tid}::uuid AND r.property_id = ${propertyId}::uuid
-          AND (i.check_in = ${d}::date OR i.check_out = ${d}::date)
-          AND r.status IN ('confirmed', 'checked_in', 'checked_out', 'held')
-        ORDER BY g.full_name`),
-    );
-    const row = (m: (typeof movementRows)[number]): MovementRow => ({
-      reservationId: m.id,
+    // Rooms left tonight come from the same count as the Calendar and channel availability, overstays included.
+    const tonight = await roomTypeOccupancyTx(tx, ctx, { propertyId, from: d, to: addDays(d, 1), businessDate: d });
+    // The same arrivals and departures Day close checks, overdue ones from earlier dates included.
+    const movements = await movementsForDate(tx, ctx, propertyId, d);
+    const row = (m: Movement): MovementRow => ({
+      reservationId: m.reservationId,
       code: m.code,
-      guestName: m.guest,
+      guestName: m.guestName,
       status: m.status,
       source: m.source,
       version: m.version,
-      rooms: m.rooms ?? [],
-      roomReady: (m.conditions ?? []).length > 0 && (m.conditions ?? []).every((c) => c === 'ready'),
-      balanceMinor: m.balance,
-      folioId: m.folio_id,
+      rooms: m.rooms,
+      roomReady: m.roomConditions.length > 0 && m.roomConditions.every((c) => c === 'ready'),
+      balanceMinor: m.balanceMinor,
+      folioId: m.folioId,
+      daysOverdue: m.daysOverdue,
     });
-    const arrivals = movementRows.filter((m) => String(m.check_in).slice(0, 10) === d).map(row);
-    const departures = movementRows.filter((m) => String(m.check_out).slice(0, 10) === d).map(row);
+    const arrivals = movements.arrivals.map(row);
+    const departures = movements.departures.map(row);
 
     const balances = rowsOf<{ id: string; code: string; guest: string; balance: number; status: string; payer_type: string }>(
       await tx.execute(sql`
@@ -144,16 +136,25 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
         attention.push({ kind: 'room_not_ready_for_arrival', severity: 'urgent', title: `Room ${a.rooms.join(', ')} is not ready`, detail: `${a.guestName} arrives today`, href: `/reservations/${a.reservationId}` });
       }
     }
-    const overdue = rowsOf<{ id: string; code: string; guest: string }>(
-      await tx.execute(sql`SELECT DISTINCT r.id, r.code, g.full_name AS guest FROM reservation_items i
-        JOIN reservations r ON r.tenant_id = i.tenant_id AND r.id = i.reservation_id JOIN guests g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
-        WHERE i.tenant_id = ${tid}::uuid AND i.property_id = ${propertyId}::uuid AND i.status = 'checked_in' AND i.check_out < ${d}::date`),
-    );
+    // The same overdue items Day close blocks on, with how late they are and what is owed.
+    const overdue = await overdueForDate(tx, ctx, propertyId, d);
+    const late = (n: number) => (n === 1 ? '1 day overdue' : `${n} days overdue`);
+    const owed = (minor: number) => (minor > 0 ? ` · ${formatMoney(minor, property.currency)} due` : '');
     const INDIVIDUAL_OVERDUE = 3;
-    for (const o of overdue.slice(0, INDIVIDUAL_OVERDUE)) attention.push({ kind: 'overdue_departure', severity: 'urgent', title: `${o.guest} is past their departure date`, detail: `Reservation ${o.code}`, href: `/reservations/${o.id}` });
-    if (overdue.length > INDIVIDUAL_OVERDUE) {
-      const more = overdue.length - INDIVIDUAL_OVERDUE;
+    for (const o of overdue.departures.slice(0, INDIVIDUAL_OVERDUE)) {
+      attention.push({ kind: 'overdue_departure', severity: 'urgent', title: `${o.guestName} is past their departure date`, detail: `${late(o.daysOverdue)}${owed(o.amountMinor)} · Reservation ${o.code}`, href: `/reservations/${o.reservationId}` });
+    }
+    if (overdue.departures.length > INDIVIDUAL_OVERDUE) {
+      const more = overdue.departures.length - INDIVIDUAL_OVERDUE;
       attention.push({ kind: 'overdue_summary', severity: 'urgent', title: `${more} more guest${more === 1 ? ' is' : 's are'} past their departure date`, detail: 'Check them out or extend their stays', href: '/reservations?status=checked_in' });
+    }
+    for (const u of overdue.unpaid.slice(0, INDIVIDUAL_OVERDUE)) {
+      attention.push({ kind: 'unpaid_after_departure', severity: 'urgent', title: `${u.guestName} left owing ${formatMoney(u.amountMinor, property.currency)}`, detail: `${u.daysOverdue === 0 ? 'Left today' : `${late(u.daysOverdue)} since departure`} · Reservation ${u.code}`, href: `/reservations/${u.reservationId}` });
+    }
+    if (overdue.unpaid.length > INDIVIDUAL_OVERDUE) {
+      const more = overdue.unpaid.length - INDIVIDUAL_OVERDUE;
+      const total = overdue.unpaid.slice(INDIVIDUAL_OVERDUE).reduce((n, u) => n + u.amountMinor, 0);
+      attention.push({ kind: 'unpaid_summary', severity: 'urgent', title: `${more} more guest${more === 1 ? '' : 's'} left with ${formatMoney(total, property.currency)} unpaid`, detail: 'Collect it or record why it stays open', href: '/finance/balances' });
     }
 
     const failedPublications = connections.reduce((s, c) => s + c.failed + c.unknown, 0);
@@ -173,13 +174,20 @@ export async function getToday(ctx: Ctx, propertyId: string): Promise<TodayView>
     if (others > 0) {
       attention.push({ kind: 'balances_summary', severity: 'info', title: `${others} more balance${others === 1 ? '' : 's'} to collect`, detail: 'Guests, companies and channels', href: '/finance/balances' });
     }
+    const waivedChecks = await waiverSummaryTx(tx, ctx, propertyId);
+    if (waivedChecks.consecutiveDays >= WAIVER_STREAK_ALERT) {
+      attention.push({ kind: 'waiver_streak', severity: 'critical', title: `Day close checks waived ${waivedChecks.consecutiveDays} days in a row`, detail: 'Waived checks are problems carried forward. Review them at Day close.', href: '/finance/day-close' });
+    } else if (waivedChecks.last30Days > 0) {
+      attention.push({ kind: 'waived_checks', severity: 'info', title: `${waivedChecks.last30Days} day close ${waivedChecks.last30Days === 1 ? 'check' : 'checks'} waived in the last 30 days`, detail: 'Each was closed past with a recorded reason.', href: '/finance/day-close' });
+    }
     attention.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
 
     const c = counts as NonNullable<typeof counts>;
     return {
+      waivedChecks,
       businessDate: d,
       property: { id: property.id, name: property.name, timezone: property.timezone, currency: property.currency },
-      rooms: { total: c.total, outOfOrder: c.ooo, occupied: c.occupied, sold: c.sold, available: c.total - c.ooo - c.sold, readiness: { dirty: c.dirty, cleaning: c.cleaning, clean: c.clean, ready: c.ready } },
+      rooms: { total: c.total, outOfOrder: c.ooo, occupied: c.occupied, sold: c.sold, available: tonight.reduce((n, cell) => n + cell.available, 0), readiness: { dirty: c.dirty, cleaning: c.cleaning, clean: c.clean, ready: c.ready } },
       arrivals,
       departures,
       inHouse: c.occupied,
@@ -284,27 +292,15 @@ export async function getCalendar(ctx: Ctx, input: { propertyId: string; from: s
       });
     }
 
-    const counts = rowsOf<{ room_type_id: string; stay_date: string; ooo: number; committed: number; holds: number }>(
-      await tx.execute(sql`
-        SELECT r.room_type_id, c.stay_date,
-          count(*) FILTER (WHERE c.owner_type = 'maintenance') AS ooo,
-          count(*) FILTER (WHERE c.owner_type IN ('reservation_item', 'group_block')) AS committed,
-          count(*) FILTER (WHERE c.owner_type = 'hold' AND h.status = 'active' AND h.expires_at > ${now}) AS holds
-        FROM room_night_claims c JOIN rooms r ON r.tenant_id = c.tenant_id AND r.id = c.room_id
-        LEFT JOIN inventory_holds h ON c.owner_type = 'hold' AND h.tenant_id = c.tenant_id AND h.id = c.owner_id
-        WHERE c.tenant_id = ${tid}::uuid AND c.property_id = ${pid}::uuid AND c.stay_date >= ${input.from}::date AND c.stay_date < ${input.to}::date
-        GROUP BY r.room_type_id, c.stay_date`),
-    );
+    // The same count as Today and channel availability, so an overstaying guest's room is never shown as free.
+    const cells = await roomTypeOccupancyTx(tx, ctx, { propertyId: pid, from: input.from, to: input.to, businessDate: state?.businessDate ?? input.from });
     const dayMap: CalendarView['days'] = {};
     for (const date of dates) {
       dayMap[date] = {};
       for (const t of types) {
-        const capacity = rooms.filter((r) => r.roomTypeId === t.id).length;
-        const c = counts.find((x) => x.room_type_id === t.id && String(x.stay_date).slice(0, 10) === date);
-        const ooo = c?.ooo ?? 0;
-        const committed = c?.committed ?? 0;
-        const holds = c?.holds ?? 0;
-        (dayMap[date] as Record<string, unknown>)[t.id] = { capacity, outOfOrder: ooo, committed, holds, available: capacity - ooo - committed - holds };
+        const c = cells.find((x) => x.roomTypeId === t.id && x.stayDate === date);
+        const capacity = c?.capacity ?? rooms.filter((r) => r.roomTypeId === t.id).length;
+        (dayMap[date] as Record<string, unknown>)[t.id] = { capacity, outOfOrder: c?.outOfOrder ?? 0, committed: (c?.committed ?? 0) + (c?.overstays ?? 0), holds: c?.holds ?? 0, available: c?.available ?? capacity };
       }
     }
 
@@ -381,6 +377,7 @@ export async function listReservations(ctx: Ctx, input: { propertyId: string; se
           ${pattern ? sql`AND (g.full_name ILIKE ${pattern} OR r.code ILIKE ${pattern} OR g.phone ILIKE ${pattern} OR r.external_ref ILIKE ${pattern})` : sql``}
           ${input.status ? sql`AND r.status = ${input.status}` : sql``}
           ${input.from && input.to ? sql`AND EXISTS (SELECT 1 FROM reservation_items i WHERE i.tenant_id = r.tenant_id AND i.reservation_id = r.id AND i.check_in < ${input.to}::date AND i.check_out > ${input.from}::date)` : sql``}
+        -- Newest booking first. booked_at is StayOps' clock when the reservation was created, for every source.
         ORDER BY r.booked_at DESC, r.id LIMIT ${limit + 1} OFFSET ${offset}`),
     );
     return {

@@ -94,6 +94,7 @@ export const checkOutSchema = z.object({
   disposition: z.enum(['settled', 'transfer_to_ar']),
   departure: localDate.optional(),
   earlyDepartureCharge: z.object({ netMinor: positiveMinor, reason: nonEmpty.max(300) }).optional(),
+  buyerGstin: z.string().trim().max(15).nullable().optional(),
 });
 
 export const collectPaymentSchema = z.object({
@@ -130,6 +131,16 @@ export const expenseDecisionSchema = z.object({ approve: z.boolean(), reason: z.
 
 export const maintenanceSchema = z.object({ roomId: uuid, from: localDate, to: localDate, reason: nonEmpty.max(300) });
 
+/** GST registration, GSTIN and room tax slabs. Amounts are paise; rates are basis points (500 = 5%). */
+export const taxSettingsSchema = z.object({
+  gstStatus: z.enum(['registered', 'not_registered']),
+  gstin: z.string().trim().max(15).nullable().optional(),
+  roomSlabs: z
+    .array(z.object({ fromMinor: z.number().int().min(0), belowMinor: z.number().int().positive().nullable(), rateBp: z.number().int().min(0).max(10_000), note: z.string().trim().max(120).optional() }))
+    .max(10)
+    .optional(),
+});
+
 export const taskTransitionSchema = z.object({ expectedVersion: z.number().int(), status: z.enum(['dirty', 'assigned', 'cleaning', 'clean', 'inspected']) });
 export const taskAssignSchema = z.object({ expectedVersion: z.number().int(), assigneeMembershipId: uuid.nullable().default(null), assigneeLabel: nonEmpty.max(120) });
 export const taskCreateSchema = z.object({ roomId: uuid, kind: z.enum(['stayover', 'request']), notes: z.string().max(500).optional(), priority: z.enum(['normal', 'urgent']).optional() });
@@ -164,7 +175,7 @@ export const ruleSetSchema = z.object({
   leadTimeSteps: z.array(z.object({ minDaysOut: z.number().int(), factorBp: z.number().int() })).default([]),
 });
 
-export const dayCloseSchema = z.object({ businessDate: localDate, waivers: z.record(z.string(), z.string()).default({}) });
+export const dayCloseSchema = z.object({ businessDate: localDate, waivers: z.record(z.string(), z.string().trim().max(500)).default({}) });
 export const exceptionResolveSchema = z.object({ action: z.enum(['allocate', 'keep_protected', 'cancel_reservation', 'retry_event', 'note']), note: nonEmpty.max(500) });
 
 export const channelEventSchema = z.object({

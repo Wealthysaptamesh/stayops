@@ -1,6 +1,6 @@
 import { schema, withTenant, type Tx } from '@stayops/db';
 import { addDays, type TaxComponent } from '@stayops/domain';
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Ctx } from './context';
 import { notFound } from './errors';
 
@@ -112,8 +112,8 @@ export async function addTaxRule(
   ctx: Ctx,
   input: { propertyId: string; category: string; label: string; effectiveFrom: string; effectiveTo?: string; inclusive: boolean; components: TaxComponent[]; minRateMinor?: number; maxRateMinor?: number },
 ): Promise<void> {
-  await withTenant(ctx.db, ctx.tenantId, (tx) =>
-    tx.insert(schema.taxRules).values({
+  await withTenant(ctx.db, ctx.tenantId, async (tx) => {
+    await tx.insert(schema.taxRules).values({
       tenantId: ctx.tenantId,
       propertyId: input.propertyId,
       category: input.category,
@@ -124,8 +124,13 @@ export async function addTaxRule(
       components: input.components,
       minRateMinor: input.minRateMinor ?? 0,
       maxRateMinor: input.maxRateMinor,
-    }),
-  );
+    });
+    // A room rule decides the GST status of a property that has none yet: a rate above zero means registered.
+    if (input.category === 'room') {
+      const status = input.components.some((c) => c.rateBp > 0) ? 'registered' : 'not_registered';
+      await tx.update(schema.properties).set({ gstStatus: status }).where(and(eq(schema.properties.id, input.propertyId), eq(schema.properties.gstStatus, 'unset')));
+    }
+  });
 }
 
 export async function setOccupancySupplement(

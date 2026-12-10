@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { AvailabilityPush, ChannelAdapter, ChannelCapabilities, InboundRevision, InboundRoom, PublishResult, RatePush } from './channel';
 import { decimalToMinor } from './channex';
+import { personName } from './person-name';
 
 export interface AiosellOptions {
   /** https://live.aiosell.com/api/v2/cm */
@@ -185,7 +186,7 @@ function read(body: Json, revisionId: string): InboundRevision {
   const checkOut = str(body.checkout);
   if (!checkIn || !checkOut || !DATE.test(checkIn) || !DATE.test(checkOut)) throw new Error('The booking has no readable checkin or checkout date');
   const guest = obj(body.guest);
-  const guestName = [str(guest.firstName), str(guest.lastName)].filter(Boolean).join(' ') || 'Guest';
+  const guestName = personName(guest.firstName, guest.lastName) ?? 'Guest';
 
   let sum = 0;
   const rooms: InboundRoom[] = list(body.rooms).map((entry, i) => {
@@ -201,7 +202,7 @@ function read(body: Json, revisionId: string): InboundRevision {
       sum += nightsMinor[date];
     }
     const occupancy = obj(r.occupancy);
-    return { key: String(i), externalRoomId: roomCode, externalRateId: rateplanCode, checkIn, checkOut, adults: count(occupancy.adults, 1), children: count(occupancy.children, 0), guestName: str(r.guestName) ?? guestName, nightsMinor };
+    return { key: String(i), externalRoomId: roomCode, externalRateId: rateplanCode, checkIn, checkOut, adults: count(occupancy.adults, 1), children: count(occupancy.children, 0), guestName: personName(r.guestName) ?? guestName, nightsMinor };
   });
   if (!rooms.length) throw new Error('The booking lists no rooms');
 

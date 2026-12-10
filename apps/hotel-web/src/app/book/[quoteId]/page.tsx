@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { formatMoney } from '@stayops/domain';
 import Link from 'next/link';
 import { GuestForm } from '@/components/guest-form';
+import { PayAtHotel } from '@/components/pay-at-hotel';
+import { canPayOnline, type OnlinePayment } from '@/lib/booking-mode';
 import { publicGet, siteBase } from '@/lib/server';
 import { sitePath } from '@/lib/site-route';
 
@@ -28,6 +30,8 @@ const display = (date: string) => new Intl.DateTimeFormat('en-IN', { weekday: 's
 export default async function BookPage({ params }: { params: Promise<{ quoteId: string }> }) {
   const { quoteId } = await params;
   const { data: quote, error } = await publicGet<Quote>(`/quotes/${quoteId}`);
+  const { data: site } = await publicGet<{ hotel: { name: string }; content: { phone?: string; email?: string }; onlinePayment?: OnlinePayment }>('/site');
+  const payOnline = canPayOnline(site?.onlinePayment, process.env.NODE_ENV === 'production');
   const base = await siteBase();
   if (!quote) {
     return (
@@ -49,7 +53,15 @@ export default async function BookPage({ params }: { params: Promise<{ quoteId: 
             <Link href={sitePath(base, `/search?checkIn=${quote.checkIn}&checkOut=${quote.checkOut}&adults=${quote.adults}&children=${quote.children}`)} className="mt-3 inline-block text-sm font-medium text-primary underline">Search again</Link>
           </div>
         ) : (
-          <GuestForm quoteId={quote.id} />
+          payOnline ? (
+            <GuestForm quoteId={quote.id} />
+          ) : (
+            <PayAtHotel
+              phone={site?.content.phone ?? ''}
+              email={site?.content.email ?? ''}
+              stay={{ hotelName: site?.hotel.name ?? 'the hotel', roomName: quote.name, checkIn: quote.checkIn, checkOut: quote.checkOut, adults: quote.adults, children: quote.children }}
+            />
+          )
         )}
       </section>
       <aside aria-label="Booking summary" className="rounded-[var(--radius-card)] border border-line bg-surface p-5 md:sticky md:top-6 md:self-start">

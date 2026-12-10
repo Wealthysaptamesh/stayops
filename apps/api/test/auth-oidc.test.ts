@@ -127,6 +127,19 @@ describe('the configured issuer', () => {
   });
 });
 
+describe('a missed day close', () => {
+  it('reports how many days the business date trails the hotel date, so every screen can say so', async () => {
+    const hotel = await makeHotel({ rooms: { STD: 1 } });
+    const user = await linkUser('reception', hotel);
+    const { agent } = await signIn({ sub: user.sub });
+    const daysBehind = async () => ((await agent.get('/v1/auth/session').expect(200)).body.properties as Array<{ propertyId: string; daysBehind: number }>).find((p) => p.propertyId === hotel.propertyId)!.daysBehind;
+    const before = await daysBehind();
+    const { rows } = await testAdmin().query<{ d: string }>(`UPDATE property_close_state SET business_date = business_date - 3 WHERE property_id = $1 RETURNING business_date::text AS d`, [hotel.propertyId]);
+    expect(rows).toHaveLength(1);
+    expect(await daysBehind()).toBe(before + 3);
+  });
+});
+
 describe('returning after sign-in', () => {
   it('never returns to the sign-in page, which would start another sign-in', async () => {
     const user = await linkUser('reception');

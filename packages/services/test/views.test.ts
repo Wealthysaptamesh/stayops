@@ -40,6 +40,18 @@ const book = (h: TestHotel, checkInDate: string, checkOutDate: string, extra: Re
     ...extra,
   });
 
+describe('the reservation list', () => {
+  it('shows the newest booking first, by when it was made in StayOps', async () => {
+    const h = await makeHotel({ rooms: { STD: 4 } });
+    h.clock.set('2026-11-02T09:00:00+05:30');
+    const older = await book(h, '2026-11-10', '2026-11-11');
+    h.clock.set('2026-11-02T11:00:00+05:30');
+    const newer = await book(h, '2026-11-12', '2026-11-13');
+    const { rows } = await listReservations(h.ctx, { propertyId: h.propertyId });
+    expect(rows.map((r) => r.code).slice(0, 2)).toEqual([newer.code, older.code]);
+  });
+});
+
 describe('today', () => {
   it('counts physical rooms, arrivals and departures for the open date', async () => {
     const h = await makeHotel({ rooms: { STD: 4 } });
@@ -83,7 +95,8 @@ describe('today', () => {
     expect(t.departures.map((d) => d.status)).toEqual(['checked_in']);
     expect(t.rooms.occupied).toBe(1);
     expect(t.inHouse).toBe(1);
-    expect(t.rooms.available).toBe(3);
+    // A guest still in house takes their room until they check out, even on their departure day.
+    expect(t.rooms.available).toBe(2);
   });
 
   it('keeps the attention list short: many balances become one summary line', async () => {

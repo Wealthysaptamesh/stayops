@@ -1,5 +1,6 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import * as c from '@stayops/contracts';
+import type { Response } from 'express';
 import { can, formatMoney, type Role } from '@stayops/domain';
 import * as s from '@stayops/services';
 import { CONFIG, IdPipe, Perm, type ApiConfig, type AuthedRequest } from './access';
@@ -37,6 +38,19 @@ export class PropertyController {
   @Perm('inventory.read')
   productAvailability(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Query('from') from: string, @Query('to') to: string) {
     return s.getProductAvailability(req.ctx, propertyId, requireDate(from, 'from'), requireDate(to, 'to'));
+  }
+
+  @Get('tax-settings')
+  @Perm('property.read')
+  taxSettings(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string) {
+    return s.getTaxSettings(req.ctx, propertyId);
+  }
+
+  @Post('tax-settings')
+  @Perm('tax.manage')
+  setTaxSettings(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Body() body: unknown) {
+    const input = c.taxSettingsSchema.parse(body);
+    return s.setTaxSettings(req.ctx, { propertyId, gstStatus: input.gstStatus, gstin: input.gstin ?? null, ...(input.roomSlabs ? { roomSlabs: input.roomSlabs.map((x) => ({ fromMinor: x.fromMinor, belowMinor: x.belowMinor, rateBp: x.rateBp, ...(x.note ? { note: x.note } : {}) })) } : {}) });
   }
 
   @Post('maintenance')
@@ -198,6 +212,17 @@ export class PropertyController {
     return { ok: true };
   }
 
+  @Get('invoices/:id/pdf')
+  @Perm('folio.read')
+  async invoicePdf(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Param('id', IdPipe) id: string, @Res() res: Response) {
+    await s.assertInProperty(req.ctx, 'invoice', id, propertyId);
+    const { filename, pdf } = await s.getInvoicePdf(req.ctx, id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(pdf);
+  }
+
   @Post('invoices/:id/credit-notes')
   @Perm('folio.charge_adjust')
   async creditNote(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Param('id', IdPipe) id: string, @Body() body: unknown) {
@@ -285,7 +310,14 @@ export class PropertyController {
   @Post('day-close')
   @Perm('day_close.run')
   runClose(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string, @Body() body: unknown) {
-    return s.runDayClose(req.ctx, { propertyId, ...c.dayCloseSchema.parse(body) });
+    // The role decides who may waive a failed check: the owner only.
+    return s.runDayClose(req.ctx, { propertyId, ...c.dayCloseSchema.parse(body), actorRole: req.grant.role as Role });
+  }
+
+  @Get('day-close-waivers')
+  @Perm('report.read')
+  waivers(@Req() req: AuthedRequest, @Param('propertyId') propertyId: string) {
+    return s.getWaiverSummary(req.ctx, propertyId);
   }
 
   @Get('day-close/:date')

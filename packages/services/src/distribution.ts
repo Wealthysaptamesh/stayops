@@ -6,6 +6,7 @@ import type { Ctx } from './context';
 import { closeFence, recordCloseInput } from './close-fence';
 import { conflict, DomainError, invalid, notFound } from './errors';
 import { allocate, loadProduct } from './inventory/allocator';
+import { roomTypeOccupancyTx } from './inventory/occupancy';
 import { loadTaxRules, type PricedNight } from './quotes';
 import { bumpReservation, cancelReservationTx, changeStayTx, closeOpenExceptions, createReservationTx, refreshBookedTotal, repriceScheduled } from './reservations';
 import { audit, emit, rowsOf } from './support';
@@ -662,18 +663,17 @@ async function buildDesired(tx: Tx, ctx: Ctx, connectionId: string, kind: string
     };
   }
   const availability: Array<{ externalRoomId: string; date: string; available: number; stopSell: boolean }> = [];
+  // Rooms left come from the same count as Today and the Calendar, so an overstaying guest's room is not offered.
+  const [connection] = await tx.select({ propertyId: schema.channelConnections.propertyId }).from(schema.channelConnections).where(eq(schema.channelConnections.id, connectionId));
+  const [closeState] = connection ? await tx.select().from(schema.propertyCloseState).where(eq(schema.propertyCloseState.propertyId, connection.propertyId)) : [];
+  const cells = connection && closeState ? await roomTypeOccupancyTx(tx, ctx, { propertyId: connection.propertyId, from, to, businessDate: closeState.businessDate, roomTypeIds: [...new Set(mappings.map((m) => m.roomTypeId))] }) : [];
   const seen = new Set<string>();
   for (const mapping of mappings) {
     if (seen.has(mapping.roomTypeId)) continue;
     seen.add(mapping.roomTypeId);
-    const rows = rowsOf<{ stay_date: string; capacity: number; taken: number; exceptions: number; restricted: number }>(
+    const rows = rowsOf<{ stay_date: string; exceptions: number; restricted: number }>(
       await tx.execute(sql`
         SELECT d::date AS stay_date,
-          (SELECT count(*) FROM rooms r WHERE r.tenant_id = ${ctx.tenantId}::uuid AND r.room_type_id = ${mapping.roomTypeId}::uuid AND r.active) AS capacity,
-          (SELECT count(*) FROM room_night_claims c JOIN rooms r ON r.tenant_id = c.tenant_id AND r.id = c.room_id
-            LEFT JOIN inventory_holds h ON c.owner_type = 'hold' AND h.tenant_id = c.tenant_id AND h.id = c.owner_id
-            WHERE c.tenant_id = ${ctx.tenantId}::uuid AND r.room_type_id = ${mapping.roomTypeId}::uuid AND c.stay_date = d::date
-              AND (c.owner_type <> 'hold' OR (h.status = 'active' AND h.expires_at > ${ctx.clock.now()}))) AS taken,
           (SELECT count(*) FROM allocation_exceptions e JOIN reservation_items i ON i.tenant_id = e.tenant_id AND i.id = e.item_id
             WHERE e.tenant_id = ${ctx.tenantId}::uuid AND e.status = 'open' AND e.kind IN ('oversale', 'fragmentation')
               AND i.room_type_id = ${mapping.roomTypeId}::uuid AND i.check_in <= d::date AND i.check_out > d::date) AS exceptions,
@@ -685,7 +685,9 @@ async function buildDesired(tx: Tx, ctx: Ctx, connectionId: string, kind: string
     );
     for (const r of rows) {
       const stop = r.exceptions > 0 || r.restricted > 0;
-      availability.push({ externalRoomId: mapping.externalRoomId, date: String(r.stay_date).slice(0, 10), available: stop ? 0 : Math.max(0, r.capacity - r.taken), stopSell: stop });
+      const date = String(r.stay_date).slice(0, 10);
+      const left = cells.find((c) => c.roomTypeId === mapping.roomTypeId && c.stayDate === date)?.available ?? 0;
+      availability.push({ externalRoomId: mapping.externalRoomId, date, available: stop ? 0 : left, stopSell: stop });
     }
   }
   return { availability };

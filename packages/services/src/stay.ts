@@ -171,6 +171,8 @@ export interface CheckOutInput {
   disposition: 'settled' | 'transfer_to_ar';
   departure?: string;
   earlyDepartureCharge?: { netMinor: number; reason: string };
+  /** The guest's GSTIN, for a business guest who claims input tax credit. Printed on the invoice. */
+  buyerGstin?: string | null;
 }
 
 export async function checkOut(ctx: Ctx, input: CheckOutInput): Promise<ReservationDetail> {
@@ -242,7 +244,7 @@ export async function checkOut(ctx: Ctx, input: CheckOutInput): Promise<Reservat
     if (input.disposition === 'transfer_to_ar' && folio.payerType === 'guest') {
       throw invalid('invalid_disposition', 'A guest balance cannot be moved to receivable. Bill it to a company or agent.');
     }
-    await issueInvoiceTx(tx, ctx, folio, businessDate);
+    await issueInvoiceTx(tx, ctx, folio, businessDate, { buyerGstin: input.buyerGstin ?? null });
     await tx.update(schema.folios).set({ status: 'closed', version: sql`${schema.folios.version} + 1` }).where(eq(schema.folios.id, folio.id));
     const version = await bumpReservation(tx, r.id, { status: 'checked_out' });
     await recordCloseInput(tx, ctx, { propertyId: r.propertyId, businessDate, sourceType: 'reservation', sourceId: r.id });

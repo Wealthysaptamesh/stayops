@@ -204,6 +204,29 @@ describe('role boundaries', () => {
     await r.agent.post(`/v1/properties/${h.propertyId}/day-close`).send({ businessDate: '2026-11-02' }).expect(403);
   });
 
+  it('only the owner closes a day past a failed check', async () => {
+    const h = await makeHotel();
+    const owner = await addUser(h, 'owner');
+    await owner.agent.post(`/v1/properties/${h.propertyId}/reservations`).send(reservationBody(h)).expect(201);
+    const manager = await addUser(h, 'manager');
+    const waivers = { unresolved_arrivals: 'Guest arriving after midnight' };
+    await manager.agent.post(`/v1/properties/${h.propertyId}/day-close`).send({ businessDate: '2026-11-02', waivers }).expect(403);
+    await owner.agent.post(`/v1/properties/${h.propertyId}/day-close`).send({ businessDate: '2026-11-02', waivers: { unresolved_arrivals: 'late' } }).expect(422);
+  });
+
+  it('only the owner and accountant change GST; a manager can read it', async () => {
+    const h = await makeHotel();
+    const body = { gstStatus: 'registered', gstin: '27AAPFU0939F1ZV', roomSlabs: [{ fromMinor: 0, belowMinor: 750_000, rateBp: 500 }, { fromMinor: 750_000, belowMinor: null, rateBp: 1800 }] };
+    const manager = await addUser(h, 'manager');
+    await manager.agent.get(`/v1/properties/${h.propertyId}/tax-settings`).expect(200);
+    await manager.agent.post(`/v1/properties/${h.propertyId}/tax-settings`).send(body).expect(403);
+    const owner = await addUser(h, 'owner');
+    const saved = await owner.agent.post(`/v1/properties/${h.propertyId}/tax-settings`).send(body).expect(201);
+    expect(saved.body).toMatchObject({ gstStatus: 'registered', gstin: '27AAPFU0939F1ZV' });
+    const accountant = await addUser(h, 'accountant');
+    await accountant.agent.post(`/v1/properties/${h.propertyId}/tax-settings`).send({ gstStatus: 'not_registered' }).expect(201);
+  });
+
   it('accountant reads the ledger but cannot move a guest', async () => {
     const h = await makeHotel();
     const a = await addUser(h, 'accountant');

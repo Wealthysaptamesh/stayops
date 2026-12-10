@@ -176,13 +176,25 @@ test.describe('bulk pricing', () => {
 });
 
 test.describe('day close', () => {
-  test('shows checks, asks for reasons, closes and reports a reconciled snapshot', async ({ page }) => {
+  test('a manager cannot close past a failed check', async ({ page }) => {
     await signIn(page, 'manager');
+    await page.goto('/finance/day-close');
+    await expect(page.getByRole('heading', { name: 'Day close' })).toBeVisible();
+    // Closing past a failed check is the owner's decision, so the manager gets no reason boxes.
+    await expect(page.getByLabel(/^Reason to close/)).toHaveCount(0);
+    if (await page.getByText('ask the owner', { exact: false }).count()) {
+      await expect(page.getByRole('button', { name: /^Close \d/ })).toBeDisabled();
+    }
+  });
+
+  test('shows checks, asks for reasons, closes and reports a reconciled snapshot', async ({ page }) => {
+    await signIn(page, 'owner');
     await page.goto('/finance/day-close');
     await expect(page.getByRole('heading', { name: 'Day close' })).toBeVisible();
     const closeButton = page.getByRole('button', { name: /^Close \d/ });
     await expect(closeButton).toBeVisible();
-    const reasons = page.getByLabel('Reason to close anyway');
+    // A warning and each overdue item has its own box. Reasons need at least 10 characters.
+    const reasons = page.getByLabel(/^Reason to close/);
     const count = await reasons.count();
     if (count > 0) {
       await expect(closeButton).toBeDisabled();

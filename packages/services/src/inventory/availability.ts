@@ -1,7 +1,8 @@
-import { withTenant } from '@stayops/db';
-import { sql } from 'drizzle-orm';
+import { schema, withTenant } from '@stayops/db';
+import { eq, sql } from 'drizzle-orm';
 import type { Ctx } from '../context';
 import { rowsOf } from '../support';
+import { roomTypeOccupancyTx } from './occupancy';
 
 export interface RoomTypeDay {
   roomTypeId: string;
@@ -15,36 +16,19 @@ export interface RoomTypeDay {
   available: number;
 }
 
-/** Live counts per room type and date. Expired holds are ignored even before a sweep frees their claims. */
+/**
+ * Live counts per room type and date, from the shared count Today, the Calendar and channels use. Expired holds are
+ * ignored even before a sweep frees their claims, and a guest in house past departure takes a room up to the business date.
+ */
 export async function getRoomTypeAvailability(ctx: Ctx, propertyId: string, from: string, to: string): Promise<RoomTypeDay[]> {
   return withTenant(ctx.db, ctx.tenantId, async (tx) => {
-    const rows = rowsOf<{ room_type_id: string; code: string; name: string; stay_date: string; capacity: number; ooo: number; committed: number; holds: number }>(
-      await tx.execute(sql`
-        SELECT rt.id AS room_type_id, rt.code, rt.name, d::date AS stay_date,
-          (SELECT count(*) FROM rooms x WHERE x.tenant_id = rt.tenant_id AND x.room_type_id = rt.id AND x.active) AS capacity,
-          count(c.id) FILTER (WHERE c.owner_type = 'maintenance') AS ooo,
-          count(c.id) FILTER (WHERE c.owner_type IN ('reservation_item', 'group_block')) AS committed,
-          count(c.id) FILTER (WHERE c.owner_type = 'hold' AND h.status = 'active' AND h.expires_at > ${ctx.clock.now()}) AS holds
-        FROM room_types rt
-        CROSS JOIN generate_series(${from}::date, (${to}::date - 1)::date, interval '1 day') AS d
-        LEFT JOIN rooms r ON r.tenant_id = rt.tenant_id AND r.room_type_id = rt.id AND r.active
-        LEFT JOIN room_night_claims c ON c.tenant_id = r.tenant_id AND c.room_id = r.id AND c.stay_date = d::date
-        LEFT JOIN inventory_holds h ON c.owner_type = 'hold' AND h.tenant_id = c.tenant_id AND h.id = c.owner_id
-        WHERE rt.tenant_id = ${ctx.tenantId}::uuid AND rt.property_id = ${propertyId}::uuid
-        GROUP BY rt.id, rt.code, rt.name, rt.tenant_id, rt.sort_order, d
-        ORDER BY rt.sort_order, rt.code, d`),
-    );
-    return rows.map((r) => ({
-      roomTypeId: r.room_type_id,
-      code: r.code,
-      name: r.name,
-      stayDate: String(r.stay_date).slice(0, 10),
-      capacity: r.capacity,
-      outOfOrder: r.ooo,
-      committed: r.committed,
-      holds: r.holds,
-      available: r.capacity - r.ooo - r.committed - r.holds,
-    }));
+    const [state] = await tx.select().from(schema.propertyCloseState).where(eq(schema.propertyCloseState.propertyId, propertyId));
+    const types = await tx.select().from(schema.roomTypes).where(eq(schema.roomTypes.propertyId, propertyId));
+    const cells = await roomTypeOccupancyTx(tx, ctx, { propertyId, from, to, businessDate: state?.businessDate ?? from });
+    return cells.map((c) => {
+      const t = types.find((x) => x.id === c.roomTypeId);
+      return { roomTypeId: c.roomTypeId, code: t?.code ?? '', name: t?.name ?? '', stayDate: c.stayDate, capacity: c.capacity, outOfOrder: c.outOfOrder, committed: c.committed + c.overstays, holds: c.holds, available: c.available };
+    });
   });
 }
 

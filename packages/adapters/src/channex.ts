@@ -6,6 +6,7 @@
  * See docs/decisions/0007-channex.md.
  */
 import type { AvailabilityPush, ChannelAdapter, ChannelCapabilities, InboundRevision, InboundRoom, PublishResult, RatePush } from './channel';
+import { personName } from './person-name';
 
 export interface ChannexOptions {
   /** https://staging.channex.io/api/v1 or https://app.channex.io/api/v1 */
@@ -110,8 +111,7 @@ export function decimalToMinor(value: string, currency: string): number {
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const whole = (v: unknown, min: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= min ? v : min);
 const fullName = (p: { name?: unknown; surname?: unknown } | undefined): string | undefined => {
-  const name = [str(p?.name), str(p?.surname)].filter(Boolean).join(' ');
-  return name || undefined;
+  return personName(p?.name, p?.surname);
 };
 
 type Json = Record<string, unknown>;

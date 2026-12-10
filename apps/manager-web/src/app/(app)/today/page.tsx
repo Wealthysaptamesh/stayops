@@ -74,7 +74,9 @@ function Movement({ title, rows, kind, currency, onError }: { title: string; row
                   {r.balanceMinor > 0 && <span className="tabular font-medium text-warning"> · {money(r.balanceMinor, currency)} due</span>}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              {/* Wraps on a phone: an overdue badge, the status and an action do not fit one line. */}
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {r.daysOverdue > 0 && <Badge tone="danger">{r.daysOverdue === 1 ? '1 day overdue' : `${r.daysOverdue} days overdue`}</Badge>}
                 {kind === 'arrival' && r.status === 'confirmed' && !r.roomReady && r.rooms.length > 0 && <Badge tone="warning">Room not ready</Badge>}
                 <Badge tone={STATUS_TONE[r.status as keyof typeof STATUS_TONE] ?? 'neutral'}>{STATUS_LABEL[r.status] ?? r.status}</Badge>
                 {kind === 'arrival' && r.status === 'confirmed' && can('reservation.check_in') && (
